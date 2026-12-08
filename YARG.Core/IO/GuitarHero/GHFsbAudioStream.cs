@@ -10,7 +10,7 @@ namespace YARG.Core.IO.GuitarHero
         private readonly long _dataOffset;
         private readonly int _streamCount;
         private readonly int _streamIndex;
-        private readonly long _length;
+        private long _length;
 
         private readonly byte[] _frameBuffer =
             new byte[GHMp3FrameReader.FrameSize];
@@ -71,7 +71,8 @@ namespace YARG.Core.IO.GuitarHero
 
             try
             {
-                LoadFrame(0);
+                RemoveTerminalPadding();
+				LoadFrame(0);
             }
             catch
             {
@@ -286,6 +287,69 @@ namespace YARG.Core.IO.GuitarHero
         {
             throw new NotSupportedException();
         }
+
+		private void RemoveTerminalPadding()
+		{
+			// Terminal padding has only been confirmed
+			// in interleaved multi-stream containers.
+			if (_streamCount <= 1 ||
+				_length <= GHMp3FrameReader.FrameSize)
+			{
+				return;
+			}
+
+			long lastFrame =
+				_length / GHMp3FrameReader.FrameSize - 1;
+
+			long physicalOffset = checked(
+				_dataOffset +
+				(lastFrame * _streamCount + _streamIndex) *
+				GHMp3FrameReader.FrameSize);
+
+			_source.Position = physicalOffset;
+
+			int totalRead = 0;
+
+			while (totalRead < _frameBuffer.Length)
+			{
+				int read = _source.Read(
+					_frameBuffer,
+					totalRead,
+					_frameBuffer.Length - totalRead);
+
+				if (read == 0)
+				{
+					throw new EndOfStreamException(
+						"Truncated terminal FSB frame.");
+				}
+
+				totalRead += read;
+			}
+
+			if (_key.Length > 0)
+			{
+				GHFsbCrypto.DecryptFsb4(
+					_frameBuffer, _key, physicalOffset);
+			}
+
+			bool allZero = true;
+
+			foreach (byte value in _frameBuffer)
+			{
+				if (value != 0)
+				{
+					allZero = false;
+					break;
+				}
+			}
+
+			if (allZero)
+			{
+				_length -= GHMp3FrameReader.FrameSize;
+			}
+
+			_cachedFrame = -1;
+		}
 
         protected override void Dispose(bool disposing)
         {

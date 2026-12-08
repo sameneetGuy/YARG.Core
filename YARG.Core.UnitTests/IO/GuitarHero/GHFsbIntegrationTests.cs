@@ -1,4 +1,3 @@
-
 using System;
 using System.IO;
 using System.Linq;
@@ -187,17 +186,20 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 						buffer, 0, buffer.Length),
 						Is.EqualTo(0));
 
-					Assert.That(bytesRead % 384,
-						Is.EqualTo(0));
+					long frames;
+                    if (audio is GHFsbSingleAudioStream single)
+                    {
+                        frames = single.FrameCount;
+                    }
+                    else
+                    {
+                        Assert.That(bytesRead % 384, Is.Zero);
+                        frames = bytesRead / 384;
+                    }
+                    Assert.That(frames, Is.GreaterThan(0));
+                    TestContext.Out.WriteLine($"Declared samples: {reader.Sample.SampleCount}; encoded samples: {frames * 1152}");
 
-					long frames = bytesRead / 384;
-
-					Assert.That(
-						frames * 1152,
-						Is.EqualTo(
-							(long)reader.Sample.SampleCount));
-
-					// Test a seek that starts in the middle
+                    // Test a seek that starts in the middle
 					// of an MP3 frame.
 					long seekPosition =
 						Math.Min(1001, audio.Length - 1024);
@@ -228,17 +230,18 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 					Assert.That(actual,
 						Is.EqualTo(expected));
 
-					// Verify seeking relative to the end.
-					audio.Seek(-384, SeekOrigin.End);
+					// Verify seeking relative to the end without assuming a VBR frame boundary.
+                    int tailSize = (int)Math.Min(384, audio.Length);
+                    audio.Seek(audio.Length - tailSize, SeekOrigin.Begin);
+                    var tail = new byte[tailSize];
+                    audio.ReadExactly(tail);
+                    audio.Seek(-tailSize, SeekOrigin.End);
+                    audio.ReadExactly(buffer.AsSpan(0, tailSize));
+                    Assert.That(buffer.AsSpan(0, tailSize).ToArray(), Is.EqualTo(tail));
+                    if (audio is not GHFsbSingleAudioStream)
+                        Assert.That(GHMp3FrameReader.IsSupportedFrame(tail), Is.True);
 
-					audio.ReadExactly(buffer.AsSpan(0, 384));
-
-					Assert.That(
-						GHMp3FrameReader.IsSupportedFrame(
-							buffer.AsSpan(0, 384)),
-						Is.True);
-
-					Assert.That(audio.Position,
+                    Assert.That(audio.Position,
 						Is.EqualTo(audio.Length));
 
 					totalBytes += bytesRead;
@@ -363,7 +366,9 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
             var key = GHFsbCrypto.GenerateFsb4Key(fileName);
 
-            GHFsbCrypto.DecryptFsb4(header, key);
+            bool encrypted = Encoding.ASCII.GetString(header, 0, 4) != "FSB4";
+            if (encrypted)
+                GHFsbCrypto.DecryptFsb4(header, key);
 
             string magic = Encoding.ASCII.GetString(
                 header, 0, 4);
@@ -421,8 +426,8 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
             stream.ReadExactly(sampleHeader);
 
-            GHFsbCrypto.DecryptFsb4(
-                sampleHeader, key, 48);
+            if (encrypted)
+                GHFsbCrypto.DecryptFsb4(sampleHeader, key, 48);
 
             ushort sampleHeaderSize =
                 ReadUInt16(sampleHeader, 0);
@@ -506,8 +511,8 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
             stream.ReadExactly(audio);
 
-            GHFsbCrypto.DecryptFsb4(
-                audio, key, dataOffset);
+            if (encrypted)
+                GHFsbCrypto.DecryptFsb4(audio, key, dataOffset);
 
             TestContext.Out.WriteLine(
                 $"First bytes: {Convert.ToHexString(

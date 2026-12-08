@@ -1,4 +1,3 @@
-
 using System;
 using System.Linq;
 using NUnit.Framework;
@@ -125,8 +124,8 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
             stream.ReadExactly(header);
 
             Assert.That(
-                GHMp3FrameReader.IsSupportedFrame(
-                    header),
+                GHMp3FrameReader.TryGetFrameSize(
+                    header, out _),
                 Is.True);
 
             TestContext.Out.WriteLine(

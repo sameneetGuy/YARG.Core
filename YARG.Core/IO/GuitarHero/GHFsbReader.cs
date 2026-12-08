@@ -153,6 +153,18 @@ namespace YARG.Core.IO.GuitarHero
 
 		public Stream OpenAudioStream(int streamIndex)
 		{
+			if (streamIndex < 0 ||
+				streamIndex >= Sample.StreamCount)
+			{
+				throw new ArgumentOutOfRangeException(
+					nameof(streamIndex));
+			}
+
+			if (Sample.StreamCount == 1)
+			{
+				return new GHFsbSingleAudioStream(this);
+			}
+
 			return new GHFsbAudioStream(this, streamIndex);
 		}
 
