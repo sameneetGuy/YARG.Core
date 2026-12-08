@@ -256,8 +256,7 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
 		[TestCase(true)]
 		[TestCase(false)]
-		public void RejectDuplicateEmptyAndNonEmptySections(
-			bool emptyFirst)
+		public void PreferPopulatedDuplicateSection(bool emptyFirst)
 		{
 			uint firstType = emptyFirst
 				? GHQbReader.TYPE_ARRAY_EMPTY
@@ -278,10 +277,19 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 				0x12345678, 80, 0,
 				secondType,
 				emptyFirst ? 1u : 0u,
-				emptyFirst ? 200u : 0u));
+				emptyFirst ? 100u : 0u));
 
-			Assert.Throws<InvalidDataException>(
-				() => qb.BuildSectionIndex());
+			var index = qb.BuildSectionIndex();
+
+			Assert.That(index.Count, Is.EqualTo(1));
+
+			Assert.That(
+				index[0x11111111u],
+				Is.EqualTo(emptyFirst ? 80 : 48));
+
+			Assert.That(
+				qb.ReadIntegerArray(index[0x11111111u]),
+				Is.EqualTo(new[] { 100 }));
 		}
 
 		[Test]
@@ -464,6 +472,86 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
 			Assert.Throws<InvalidDataException>(
 				() => qb.GetArrayEndOffset(28));
+		}
+
+		[Test]
+		public void NavigateStructWithIntegerArray()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+				0x00010C00, 0x12345678, 64, 0,
+				0x00010100, 1, 100));
+
+			Assert.That(
+				qb.GetArrayEndOffset(28),
+				Is.EqualTo(76));
+		}
+
+		[Test]
+		public void NavigateStructWithEmptyArray()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+				0x00010C00, 0x12345678, 64, 0,
+				0x00010000, 0, 0));
+
+			Assert.That(
+				qb.GetArrayEndOffset(28),
+				Is.EqualTo(76));
+		}
+
+		[Test]
+		public void RejectStructWithTruncatedArray()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+				0x00010C00, 0x12345678, 64, 0,
+				0x00010100, 1));
+
+			Assert.Throws<InvalidDataException>(
+				() => qb.GetArrayEndOffset(28));
+		}
+
+		[Test]
+		public void PreferStructArrayOverDuplicateEmptySection()
+		{
+			var qb = new GHQbReader(CreateQb(
+				// Empty section.
+				0x00200C00, 0x11111111,
+				0x12345678, 48, 0,
+				0x00010000, 0, 0,
+
+				// Populated section with the same key.
+				0x00200C00, 0x11111111,
+				0x12345678, 80, 0,
+
+				// Array of structures.
+				0x00010A00, 1, 92,
+
+				// Structure header.
+				0x00000100, 100,
+
+				// Integer item.
+				0x00010100, 0x22222222, 100, 0));
+
+			var index = qb.BuildSectionIndex();
+
+			Assert.That(index.Count, Is.EqualTo(1));
+
+			Assert.That(
+				index[0x11111111u],
+				Is.EqualTo(80));
+
+			Assert.That(
+				qb.ReadType(index[0x11111111u]),
+				Is.EqualTo(0x00010A00u));
+
+			Assert.That(
+				qb.GetArrayEndOffset(80),
+				Is.EqualTo(116));
 		}
     }
 }

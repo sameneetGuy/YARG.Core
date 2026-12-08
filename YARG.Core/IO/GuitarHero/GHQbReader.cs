@@ -21,6 +21,7 @@ namespace YARG.Core.IO.GuitarHero
 		private const uint TYPE_STRUCT_ITEM_FLOAT = 0x00010200;
 		private const uint TYPE_STRUCT_ITEM_STRING = 0x00010300;
 		private const uint TYPE_STRUCT_ITEM_WIDE_STRING = 0x00010400;
+		private const uint TYPE_STRUCT_ITEM_ARRAY = 0x00010C00;
 		private const uint TYPE_STRUCT_ITEM_PAIR = 0x00010500;
 		private const uint TYPE_STRUCT_ITEM_VECTOR = 0x00010600;
 		private const uint TYPE_STRUCT_ITEM_STRUCT = 0x00010A00;
@@ -275,20 +276,39 @@ namespace YARG.Core.IO.GuitarHero
 					uint existingFileKey =
 						ReadUInt32(existingOffset - 12);
 
-					bool duplicateEmptyArray =
-						existingType == TYPE_ARRAY_EMPTY &&
-						currentType == TYPE_ARRAY_EMPTY &&
-						existingFileKey == fileKey;
+					bool existingEmpty =
+						existingType == TYPE_ARRAY_EMPTY;
 
-					if (!duplicateEmptyArray)
+					bool currentEmpty =
+						currentType == TYPE_ARRAY_EMPTY;
+
+					if (existingFileKey != fileKey)
 					{
 						throw new InvalidDataException(
 							$"Duplicate QB section key 0x{key:X8} " +
-							$"at 0x{offset:X}.");
+							"with different file keys.");
 					}
 
-					// Identical empty sections carry no additional
-					// information. Keep the first indexed occurrence.
+					if (existingEmpty && currentEmpty)
+					{
+						// Both sections are empty.
+						// Keep the first occurrence.
+					}
+					else if (existingEmpty && !currentEmpty)
+					{
+						// Prefer the populated section.
+						sections[key] = dataOffset;
+					}
+					else if (!existingEmpty && currentEmpty)
+					{
+						// Keep the populated section already indexed.
+					}
+					else
+					{
+						throw new InvalidDataException(
+							$"Conflicting populated QB sections " +
+							$"for key 0x{key:X8}.");
+					}
 				}
 				else
 				{
@@ -520,20 +540,31 @@ namespace YARG.Core.IO.GuitarHero
 						break;
 					}
 
-				case TYPE_STRUCT_ITEM_PAIR:
-				case TYPE_STRUCT_ITEM_VECTOR:
-				{
-					int tupleOffset = ReadForwardPointer(
-						itemOffset + 8, end);
+					case TYPE_STRUCT_ITEM_PAIR:
+					case TYPE_STRUCT_ITEM_VECTOR:
+					{
+						int tupleOffset = ReadForwardPointer(
+							itemOffset + 8, end);
 
-					int componentCount =
-						itemType == TYPE_STRUCT_ITEM_PAIR ? 2 : 3;
+						int componentCount =
+							itemType == TYPE_STRUCT_ITEM_PAIR ? 2 : 3;
 
-					end = GetFloatTupleEndOffset(
-						tupleOffset, componentCount);
+						end = GetFloatTupleEndOffset(
+							tupleOffset, componentCount);
 
-					break;
-				}
+						break;
+					}
+
+					case TYPE_STRUCT_ITEM_ARRAY:
+					{
+						int arrayOffset = ReadForwardPointer(
+							itemOffset + 8, end);
+
+						end = GetArrayEndOffset(
+							arrayOffset, depth + 1);
+
+						break;
+					}
 
 					case TYPE_STRUCT_ITEM_STRUCT:
 					{

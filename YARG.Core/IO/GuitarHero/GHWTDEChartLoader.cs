@@ -1,7 +1,5 @@
-
 using System;
 using System.IO;
-using System.Linq;
 using YARG.Core.Chart;
 
 namespace YARG.Core.IO.GuitarHero
@@ -78,27 +76,18 @@ namespace YARG.Core.IO.GuitarHero
             string pakPath = pakFiles[0];
 
             var entries = GHPakReader.ReadEntries(pakPath);
+			var chartEntry = GHWTDEChartLocator.FindChartEntry(
+				pakPath,
+				entries,
+				metadata.Checksum);
 
-            uint songKey = GHQbKey.Compute(
-                metadata.Checksum);
+			byte[] chartData = GHPakReader.ReadEntry(
+				pakPath,
+				chartEntry);
 
-            var chartEntries = entries.Where(e =>
-                e.Type == GHPakReader.TYPE_QB &&
-                e.Name == songKey).ToArray();
-
-            if (chartEntries.Length != 1)
-            {
-                throw new InvalidDataException(
-                    "Expected exactly one WTDE chart QB.");
-            }
-
-            byte[] chartData = GHPakReader.ReadEntry(
-                pakPath,
-                chartEntries[0]);
-
-            return GHWTChartReader.Read(
-                chartData,
-                metadata.Checksum);
+			return GHWTChartReader.Read(
+				chartData,
+				metadata.Checksum);
         }
     }
 }
