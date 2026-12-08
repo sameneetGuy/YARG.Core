@@ -331,7 +331,11 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 				notes,
 				timeSignatures);
 
-			var midiNotes = midi.GetNotes().ToArray();
+			var midiNotes = midi.GetNotes()
+				.Where(n =>
+					(int)n.NoteNumber >= 95 &&
+					(int)n.NoteNumber <= 100)
+				.ToArray();
 
 			Assert.That(midiNotes, Is.Not.Empty);
 
@@ -425,7 +429,78 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 			Assert.That(
 				chartNotes[0].Tick,
 				Is.EqualTo(tempoMap.MillisecondsToTicks(notes[0].Time)));
-						
+			
+			
+			int fretMaskMismatches = 0;
+			int noteTypeMismatches = 0;
+
+			for (int i = 0; i < notes.Length; i++)
+			{
+				var ghNote = notes[i];
+				var yargNote = chartNotes[i];
+
+				// GH uses bit 5 for open notes.
+				// YARG uses bit 6 for open notes.
+				int expectedMask = ghNote.FretMask & 0x1F;
+
+				if (ghNote.Open)
+				{
+					expectedMask |= 0x40;
+				}
+
+				if (yargNote.NoteMask != expectedMask)
+				{
+					fretMaskMismatches++;
+				}
+
+				var expectedType = ghNote.IsHopo
+					? GuitarNoteType.Hopo
+					: GuitarNoteType.Strum;
+
+				if (yargNote.Type != expectedType)
+				{
+					noteTypeMismatches++;
+
+					if (noteTypeMismatches <= 10)
+					{
+						TestContext.Out.WriteLine(
+							$"Type mismatch at {ghNote.Time}ms | " +
+							$"Expected={expectedType} | " +
+							$"Actual={yargNote.Type}");
+					}
+				}
+			}
+
+			TestContext.Out.WriteLine(
+				$"GH HOPO events: {notes.Count(n => n.IsHopo)}");
+
+			TestContext.Out.WriteLine(
+				$"YARG HOPO events: {chartNotes.Count(n => n.IsHopo)}");
+
+			TestContext.Out.WriteLine(
+				$"YARG strum events: {chartNotes.Count(n => n.IsStrum)}");
+
+			TestContext.Out.WriteLine(
+				$"YARG extended sustains: " +
+				$"{chartNotes.Count(n => n.IsExtendedSustain)}");
+
+			TestContext.Out.WriteLine(
+				$"Fret mask mismatches: {fretMaskMismatches}");
+
+			TestContext.Out.WriteLine(
+				$"Note type mismatches: {noteTypeMismatches}");
+
+			Assert.That(
+				fretMaskMismatches,
+				Is.Zero,
+				"GH and YARG fret masks differ.");
+
+			Assert.That(
+				noteTypeMismatches,
+				Is.Zero,
+				"GH and YARG note types differ.");
+
+			
 			double maximumTimingError = 0;
 			double totalTimingError = 0;
 

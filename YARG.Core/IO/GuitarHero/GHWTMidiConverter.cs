@@ -1,17 +1,19 @@
-
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Melanchall.DryWetMidi.Common;
 using Melanchall.DryWetMidi.Core;
+using MoonscraperChartEditor.Song.IO;
 
 namespace YARG.Core.IO.GuitarHero
 {
     internal static class GHWTMidiConverter
     {
         private const int EXPERT_GREEN = 96;
-        private const int EXPERT_OPEN = 95;
+		private const int EXPERT_OPEN = 95;
+		private const int EXPERT_FORCE_HOPO = 101;
+		private const int EXPERT_FORCE_STRUM = 102;
 
         public static MidiFile Convert(
             GHTempoMap tempoMap,
@@ -95,52 +97,72 @@ namespace YARG.Core.IO.GuitarHero
             return BuildTrack(events);
         }
 
-        private static TrackChunk CreateGuitarTrack(
-            GHTempoMap tempoMap,
-            GHWTNote[] notes)
-        {
-            var events = new List<(long Tick, MidiEvent Event)>();
+		private static TrackChunk CreateGuitarTrack(
+			GHTempoMap tempoMap,
+			GHWTNote[] notes)
+		{
+			var events = new List<(long Tick, MidiEvent Event)>();
 
-            events.Add((
-                0,
-                new SequenceTrackNameEvent("PART GUITAR")));
+			events.Add((
+				0,
+				new SequenceTrackNameEvent("PART GUITAR")));
 
-            foreach (var note in notes)
-            {
-                long start = tempoMap.MillisecondsToTicks(
-                    note.Time);
+			// Enable enhanced open notes.
+			events.Add((
+				0,
+				new TextEvent(
+					$"[{MidIOHelper.ENHANCED_OPENS_TEXT}]")));
 
-                long end = tempoMap.MillisecondsToTicks(
-                    checked(note.Time + note.Duration));
+			foreach (var note in notes)
+			{
+				long start = tempoMap.MillisecondsToTicks(
+					note.Time);
 
-                end = Math.Max(start + 1, end);
+				long end = tempoMap.MillisecondsToTicks(
+					checked(note.Time + note.Duration));
 
-                for (int fret = 0; fret < 5; fret++)
-                {
-                    if ((note.FretMask & (1 << fret)) == 0)
-                    {
-                        continue;
-                    }
+				end = Math.Max(start + 1, end);
 
-                    AddNote(
-                        events,
-                        EXPERT_GREEN + fret,
-                        start,
-                        end);
-                }
+				for (int fret = 0; fret < 5; fret++)
+				{
+					if ((note.FretMask & (1 << fret)) == 0)
+					{
+						continue;
+					}
 
-                if (note.Open)
-                {
-                    AddNote(
-                        events,
-                        EXPERT_OPEN,
-                        start,
-                        end);
-                }
-            }
+					AddNote(
+						events,
+						EXPERT_GREEN + fret,
+						start,
+						end);
+				}
 
-            return BuildTrack(events);
-        }
+				if (note.Open)
+				{
+					AddNote(
+						events,
+						EXPERT_OPEN,
+						start,
+						end);
+				}
+
+				// Explicitly preserve the GH note type.
+				if (note.FretMask != 0)
+				{
+					int marker = note.IsHopo
+						? EXPERT_FORCE_HOPO
+						: EXPERT_FORCE_STRUM;
+
+					AddNote(
+						events,
+						marker,
+						start,
+						start + 1);
+				}
+			}
+
+			return BuildTrack(events);
+		}
 
         private static void AddNote(
             List<(long Tick, MidiEvent Event)> events,

@@ -1,9 +1,9 @@
-
 using System.Linq;
 using Melanchall.DryWetMidi.Core;
 using Melanchall.DryWetMidi.Interaction;
 using NUnit.Framework;
 using YARG.Core.IO.GuitarHero;
+using YARG.Core.Chart;
 
 namespace YARG.Core.UnitTests.IO.GuitarHero
 {
@@ -83,7 +83,9 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
             var midi = ConvertNotes(note);
 
-            var result = midi.GetNotes().Single();
+            var result = midi.GetNotes().Where(n =>
+				(int)n.NoteNumber >= 95 &&
+				(int)n.NoteNumber <= 100).Single();
 
             Assert.That(
                 (int)result.NoteNumber,
@@ -98,7 +100,9 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
             var midi = ConvertNotes(note);
 
-            var result = midi.GetNotes().Single();
+            var result = midi.GetNotes().Where(n =>
+				(int)n.NoteNumber >= 95 &&
+				(int)n.NoteNumber <= 100).Single();
 
             Assert.That(result.Time, Is.EqualTo(480));
             Assert.That(result.Length, Is.EqualTo(240));
@@ -112,7 +116,9 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
             var midi = ConvertNotes(note);
 
-            var notes = midi.GetNotes().ToArray();
+            var notes = midi.GetNotes().Where(n =>
+				(int)n.NoteNumber >= 95 &&
+				(int)n.NoteNumber <= 100).ToArray();
 
             Assert.That(notes.Length, Is.EqualTo(2));
 
@@ -136,7 +142,9 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
             var midi = ConvertNotes(first, second);
 
-            var notes = midi.GetNotes()
+            var notes = midi.GetNotes().Where(n =>
+				(int)n.NoteNumber >= 95 &&
+				(int)n.NoteNumber <= 100)
                 .OrderBy(n => n.Time)
                 .ToArray();
 
@@ -188,5 +196,129 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
             Assert.That(signature.Numerator, Is.EqualTo(4));
             Assert.That(signature.Denominator, Is.EqualTo(4));
         }
-    }
+	
+		[Test]
+		public void Convert_PreservesOpenNoteInSongChart()
+		{
+			var midi = ConvertNotes(
+				new GHWTNote(500, 0x002000FAu));
+
+			var settings = ParseSettings.Default_Midi;
+
+			var chart = SongChart.FromMidi(
+				in settings, midi);
+
+			var notes = chart.FiveFretGuitar
+				.GetDifficulty(YARG.Core.Difficulty.Expert)
+				.Notes;
+
+			Assert.That(notes.Count, Is.EqualTo(1));
+
+			Assert.That(
+				notes[0].Fret,
+				Is.EqualTo((int)FiveFretGuitarFret.Open));
+
+			Assert.That(notes[0].NoteMask, Is.EqualTo(0x40));
+		}
+
+		[Test]
+		public void Convert_PreservesForcedHopo()
+		{
+			var midi = ConvertNotes(
+				new GHWTNote(0, 0x00010064u),
+				new GHWTNote(500, 0x00420064u));
+
+			var settings = ParseSettings.Default_Midi;
+
+			var chart = SongChart.FromMidi(
+				in settings, midi);
+
+			var notes = chart.FiveFretGuitar
+				.GetDifficulty(YARG.Core.Difficulty.Expert)
+				.Notes;
+
+			Assert.That(notes.Count, Is.EqualTo(2));
+
+			Assert.That(
+				notes[1].Type,
+				Is.EqualTo(GuitarNoteType.Hopo));
+		}
+
+		[Test]
+		public void Convert_PreservesForcedStrum()
+		{
+			var midi = ConvertNotes(
+				new GHWTNote(0, 0x00010064u),
+				new GHWTNote(50, 0x00020064u));
+
+			var settings = ParseSettings.Default_Midi;
+
+			var chart = SongChart.FromMidi(
+				in settings, midi);
+
+			var notes = chart.FiveFretGuitar
+				.GetDifficulty(YARG.Core.Difficulty.Expert)
+				.Notes;
+
+			Assert.That(notes.Count, Is.EqualTo(2));
+
+			Assert.That(
+				notes[1].Type,
+				Is.EqualTo(GuitarNoteType.Strum));
+		}
+
+		[Test]
+		public void Convert_PreservesChordMaskInSongChart()
+		{
+			var midi = ConvertNotes(
+				new GHWTNote(500, 0x000500FAu));
+
+			var settings = ParseSettings.Default_Midi;
+
+			var chart = SongChart.FromMidi(
+				in settings, midi);
+
+			var difficulty = chart.FiveFretGuitar
+				.GetDifficulty(YARG.Core.Difficulty.Expert);
+
+			Assert.That(
+				difficulty.Notes.Count,
+				Is.EqualTo(1));
+
+			Assert.That(
+				difficulty.GetTotalNoteCount(),
+				Is.EqualTo(2));
+
+			Assert.That(
+				difficulty.Notes[0].NoteMask,
+				Is.EqualTo(0x05));
+		}
+
+		[Test]
+		public void Convert_DetectsExtendedSustainInSongChart()
+		{
+			var midi = ConvertNotes(
+				new GHWTNote(0, 0x000103E8u),
+				new GHWTNote(500, 0x000200FAu));
+
+			var settings = ParseSettings.Default_Midi;
+
+			var chart = SongChart.FromMidi(
+				in settings, midi);
+
+			var notes = chart.FiveFretGuitar
+				.GetDifficulty(YARG.Core.Difficulty.Expert)
+				.Notes;
+
+			Assert.That(notes.Count, Is.EqualTo(2));
+
+			Assert.That(
+				notes[0].IsExtendedSustain,
+				Is.True);
+
+			Assert.That(
+				notes[0].TimeLength,
+				Is.EqualTo(1.0).Within(0.002));
+		}
+	}
 }
