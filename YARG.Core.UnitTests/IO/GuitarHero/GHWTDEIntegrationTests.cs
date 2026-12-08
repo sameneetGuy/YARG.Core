@@ -513,5 +513,94 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
                     $"Individual notes={count}");
             }
         }
+		
+		[Test]
+		public void LoadRealWTDEPackageThroughChartLoader()
+		{
+			string? directory = Environment.GetEnvironmentVariable(
+				"YARG_TEST_GHWTDE_SONG");
+
+			if (string.IsNullOrWhiteSpace(directory))
+			{
+				Assert.Ignore(
+					"GHWTDE test song directory not configured.");
+				return;
+			}
+
+			var data = GHWTDEChartLoader.ReadChartData(directory);
+
+			var chart = GHWTDEChartLoader.Load(directory);
+
+			Assert.That(chart, Is.Not.Null);
+
+			var difficulty = chart.FiveFretGuitar
+				.GetDifficulty(YARG.Core.Difficulty.Expert);
+
+			Assert.That(data.Fretbars.Length,
+				Is.GreaterThanOrEqualTo(2));
+
+			Assert.That(data.TimeSignatures, Is.Not.Empty);
+
+			Assert.That(data.GuitarExpertNotes, Is.Not.Empty);
+
+			Assert.That(
+				difficulty.Notes.Count,
+				Is.EqualTo(data.GuitarExpertNotes.Length));
+
+			int expectedIndividualNotes = 0;
+
+			foreach (var note in data.GuitarExpertNotes)
+			{
+				for (int fret = 0; fret < 6; fret++)
+				{
+					if ((note.FretMask & (1 << fret)) != 0)
+					{
+						expectedIndividualNotes++;
+					}
+				}
+			}
+
+			int actualIndividualNotes =
+				difficulty.GetTotalNoteCount();
+
+			Assert.That(
+				actualIndividualNotes,
+				Is.EqualTo(expectedIndividualNotes));
+
+			double maximumTimingError = 0;
+
+			for (int i = 0; i < difficulty.Notes.Count; i++)
+			{
+				double expectedTime =
+					data.GuitarExpertNotes[i].Time / 1000.0;
+
+				double actualTime =
+					difficulty.Notes[i].Time;
+
+				maximumTimingError = Math.Max(
+					maximumTimingError,
+					Math.Abs(expectedTime - actualTime));
+			}
+
+			Assert.That(
+				maximumTimingError,
+				Is.LessThanOrEqualTo(0.002));
+
+			TestContext.Out.WriteLine(
+				"GHWTDEChartLoader successfully loaded song.");
+
+			TestContext.Out.WriteLine(
+				$"Fretbars: {data.Fretbars.Length}");
+
+			TestContext.Out.WriteLine(
+				$"Expert events: {difficulty.Notes.Count}");
+
+			TestContext.Out.WriteLine(
+				$"Individual notes: {actualIndividualNotes}");
+
+			TestContext.Out.WriteLine(
+				$"Maximum timing error: " +
+				$"{maximumTimingError * 1000:F6}ms");
+		}
     }
 }

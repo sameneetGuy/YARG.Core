@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Buffers.Binary;
 using System.IO;
 using NUnit.Framework;
@@ -157,7 +157,7 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 			Assert.Throws<InvalidDataException>(() =>
 				reader.ReadIntegerArray(28));
 		}
-		
+
 		[Test]
 		public void ReadIntegerArrayArray_RejectsWrongType()
 		{
@@ -177,7 +177,7 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 			Assert.Throws<InvalidDataException>(() =>
 				reader.ReadIntegerArrayArray(28));
 		}
-		
+
 		[Test]
 		public void ReadIntegerArrayArray_ReadsMultipleChildren()
 		{
