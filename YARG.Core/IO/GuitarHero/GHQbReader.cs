@@ -12,14 +12,17 @@ namespace YARG.Core.IO.GuitarHero
         public const uint TYPE_SECTION_ARRAY = 0x00200C00;
 		public const uint TYPE_ARRAY_EMPTY = 0x00010000;
         public const uint TYPE_ARRAY_INTEGER = 0x00010100;
-		private const uint TYPE_STRUCT_ITEM_FLOAT = 0x00010200;
         public const uint TYPE_ARRAY_ARRAY = 0x00010C00;
 		public const uint TYPE_ARRAY_STRUCT = 0x00010A00;
 
 		private const uint TYPE_STRUCT_HEADER = 0x00000100;
 
 		private const uint TYPE_STRUCT_ITEM_INTEGER = 0x00010100;
+		private const uint TYPE_STRUCT_ITEM_FLOAT = 0x00010200;
 		private const uint TYPE_STRUCT_ITEM_STRING = 0x00010300;
+		private const uint TYPE_STRUCT_ITEM_WIDE_STRING = 0x00010400;
+		private const uint TYPE_STRUCT_ITEM_PAIR = 0x00010500;
+		private const uint TYPE_STRUCT_ITEM_VECTOR = 0x00010600;
 		private const uint TYPE_STRUCT_ITEM_STRUCT = 0x00010A00;
 		private const uint TYPE_STRUCT_ITEM_KEY = 0x00010D00;
 		private const uint TYPE_STRUCT_ITEM_KEY_STRING = 0x00011A00;
@@ -225,6 +228,7 @@ namespace YARG.Core.IO.GuitarHero
 
 				uint type = ReadUInt32(offset);
 				uint key = ReadUInt32(offset + 4);
+				uint fileKey = ReadUInt32(offset + 8);
 
 				if (type != TYPE_SECTION_ARRAY)
 				{
@@ -252,12 +256,6 @@ namespace YARG.Core.IO.GuitarHero
 						$"at 0x{offset:X}.");
 				}
 
-				if (sections.ContainsKey(key))
-				{
-					throw new InvalidDataException(
-						$"Duplicate QB section key 0x{key:X8}.");
-				}
-
 				int nextOffset = GetArrayEndOffset(dataOffset);
 
 				if (nextOffset <= offset ||
@@ -269,7 +267,33 @@ namespace YARG.Core.IO.GuitarHero
 						$"at 0x{offset:X}.");
 				}
 
-				sections.Add(key, dataOffset);
+				if (sections.TryGetValue(key, out int existingOffset))
+				{
+					uint existingType = ReadType(existingOffset);
+					uint currentType = ReadType(dataOffset);
+
+					uint existingFileKey =
+						ReadUInt32(existingOffset - 12);
+
+					bool duplicateEmptyArray =
+						existingType == TYPE_ARRAY_EMPTY &&
+						currentType == TYPE_ARRAY_EMPTY &&
+						existingFileKey == fileKey;
+
+					if (!duplicateEmptyArray)
+					{
+						throw new InvalidDataException(
+							$"Duplicate QB section key 0x{key:X8} " +
+							$"at 0x{offset:X}.");
+					}
+
+					// Identical empty sections carry no additional
+					// information. Keep the first indexed occurrence.
+				}
+				else
+				{
+					sections.Add(key, dataOffset);
+				}
 
 				offset = nextOffset;
 			}
@@ -486,6 +510,31 @@ namespace YARG.Core.IO.GuitarHero
 						break;
 					}
 
+					case TYPE_STRUCT_ITEM_WIDE_STRING:
+					{
+						int stringOffset = ReadForwardPointer(
+							itemOffset + 8, end);
+
+						end = GetWideStringEndOffset(stringOffset);
+
+						break;
+					}
+
+				case TYPE_STRUCT_ITEM_PAIR:
+				case TYPE_STRUCT_ITEM_VECTOR:
+				{
+					int tupleOffset = ReadForwardPointer(
+						itemOffset + 8, end);
+
+					int componentCount =
+						itemType == TYPE_STRUCT_ITEM_PAIR ? 2 : 3;
+
+					end = GetFloatTupleEndOffset(
+						tupleOffset, componentCount);
+
+					break;
+				}
+
 					case TYPE_STRUCT_ITEM_STRUCT:
 					{
 						int childOffset = ReadForwardPointer(
@@ -534,6 +583,54 @@ namespace YARG.Core.IO.GuitarHero
 
 			throw new InvalidDataException(
 				$"Unterminated QB string at 0x{offset:X}.");
+		}
+
+		private int GetWideStringEndOffset(int offset)
+		{
+			ValidateRange(offset, 2);
+
+			int position = offset;
+
+			while (position <= _data.Length - 2)
+			{
+				ushort character =
+					BinaryPrimitives.ReadUInt16BigEndian(
+						_data.AsSpan(position, 2));
+
+				position += 2;
+
+				if (character == 0)
+				{
+					// QB strings are aligned to four bytes.
+					int padding = (4 - (position & 3)) & 3;
+
+					ValidateRange(position, padding);
+
+					return position + padding;
+				}
+			}
+
+			throw new InvalidDataException(
+				$"Unterminated QB wide string at 0x{offset:X}.");
+		}
+
+		private int GetFloatTupleEndOffset(
+			int offset, int componentCount)
+		{
+			if (componentCount != 2 &&
+				componentCount != 3)
+			{
+				throw new ArgumentOutOfRangeException(
+					nameof(componentCount));
+			}
+
+			// Four-byte tuple header followed by
+			// two or three 32-bit floating-point values.
+			int size = 4 + componentCount * 4;
+
+			ValidateRange(offset, size);
+
+			return offset + size;
 		}
 
 		private int ReadForwardPointer(

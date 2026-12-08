@@ -168,6 +168,22 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
                 () => qb.GetArrayEndOffset(28));
         }
 
+		[Test]
+		public void RejectDuplicateNonEmptySectionKey()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00200C00, 0x11111111,
+				0x12345678, 48, 0,
+				0x00010100, 1, 100,
+
+				0x00200C00, 0x11111111,
+				0x12345678, 80, 0,
+				0x00010100, 1, 200));
+
+			Assert.Throws<InvalidDataException>(
+				() => qb.BuildSectionIndex());
+		}
+
         [Test]
         public void BuildIndexWithTwoSections()
         {
@@ -201,21 +217,104 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
                 Is.Empty);
         }
 
-        [Test]
-        public void RejectDuplicateSectionKey()
-        {
-            var qb = new GHQbReader(CreateQb(
-                0x00200C00, 0x11111111,
-                0x12345678, 48, 0,
-                0x00010000, 0, 0,
+		[Test]
+		public void BuildIndexAcceptsDuplicateEmptySections()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00200C00, 0x11111111,
+				0x12345678, 48, 0,
+				0x00010000, 0, 0,
 
-                0x00200C00, 0x11111111,
-                0x12345678, 80, 0,
-                0x00010000, 0, 0));
+				0x00200C00, 0x11111111,
+				0x12345678, 80, 0,
+				0x00010000, 0, 0,
 
-            Assert.Throws<InvalidDataException>(
-                () => qb.BuildSectionIndex());
-        }
+				0x00200C00, 0x22222222,
+				0x12345678, 112, 0,
+				0x00010100, 1, 300));
+
+			var index = qb.BuildSectionIndex();
+
+			Assert.That(index.Count, Is.EqualTo(2));
+
+			Assert.That(
+				index[0x11111111u],
+				Is.EqualTo(48));
+
+			Assert.That(
+				qb.ReadIntegerArray(index[0x11111111u]),
+				Is.Empty);
+
+			Assert.That(
+				index[0x22222222u],
+				Is.EqualTo(112));
+
+			Assert.That(
+				qb.ReadIntegerArray(index[0x22222222u]),
+				Is.EqualTo(new[] { 300 }));
+		}
+
+		[TestCase(true)]
+		[TestCase(false)]
+		public void RejectDuplicateEmptyAndNonEmptySections(
+			bool emptyFirst)
+		{
+			uint firstType = emptyFirst
+				? GHQbReader.TYPE_ARRAY_EMPTY
+				: GHQbReader.TYPE_ARRAY_INTEGER;
+
+			uint secondType = emptyFirst
+				? GHQbReader.TYPE_ARRAY_INTEGER
+				: GHQbReader.TYPE_ARRAY_EMPTY;
+
+			var qb = new GHQbReader(CreateQb(
+				0x00200C00, 0x11111111,
+				0x12345678, 48, 0,
+				firstType,
+				emptyFirst ? 0u : 1u,
+				emptyFirst ? 0u : 100u,
+
+				0x00200C00, 0x11111111,
+				0x12345678, 80, 0,
+				secondType,
+				emptyFirst ? 1u : 0u,
+				emptyFirst ? 200u : 0u));
+
+			Assert.Throws<InvalidDataException>(
+				() => qb.BuildSectionIndex());
+		}
+
+		[Test]
+		public void RejectDuplicateEmptySectionsWithDifferentFileKeys()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00200C00, 0x11111111,
+				0x12345678, 48, 0,
+				0x00010000, 0, 0,
+
+				0x00200C00, 0x11111111,
+				0x87654321, 80, 0,
+				0x00010000, 0, 0));
+
+			Assert.Throws<InvalidDataException>(
+				() => qb.BuildSectionIndex());
+		}
+
+		[Test]
+		public void RejectMalformedDuplicateEmptySection()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00200C00, 0x11111111,
+				0x12345678, 48, 0,
+				0x00010000, 0, 0,
+
+				0x00200C00, 0x11111111,
+				0x12345678, 80, 0,
+				0x00010000, 0, 1));
+
+			Assert.Throws<InvalidDataException>(
+				() => qb.BuildSectionIndex());
+		}
 
         [Test]
         public void RejectTruncatedSection()
@@ -226,5 +325,145 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
             Assert.Throws<InvalidDataException>(
                 () => qb.BuildSectionIndex());
         }
+
+		[Test]
+		public void NavigateStructWithWideString()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+				0x00010400, 0x12345678, 64, 0,
+				0x00410042,
+				0x00430000));
+
+			Assert.That(
+				qb.GetArrayEndOffset(28),
+				Is.EqualTo(72));
+		}
+
+		[Test]
+		public void NavigateStructWithWideStringPadding()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+				0x00010400, 0x12345678, 64, 0,
+				0x00410042,
+				0x00000000));
+
+			Assert.That(
+				qb.GetArrayEndOffset(28),
+				Is.EqualTo(72));
+		}
+
+		[Test]
+		public void NavigateStructWithEmptyWideString()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+				0x00010400, 0x12345678, 64, 0,
+				0x00000000));
+
+			Assert.That(
+				qb.GetArrayEndOffset(28),
+				Is.EqualTo(68));
+		}
+
+		[Test]
+		public void RejectUnterminatedWideString()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+				0x00010400, 0x12345678, 64, 0,
+				0x00410042,
+				0x00430044));
+
+			Assert.Throws<InvalidDataException>(
+				() => qb.GetArrayEndOffset(28));
+		}
+
+		[Test]
+		public void NavigateStructWithPair()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+				0x00010500, 0x12345678, 64, 0,
+				0x00010000,
+				0x3F800000,
+				0x40000000));
+
+			Assert.That(
+				qb.GetArrayEndOffset(28),
+				Is.EqualTo(76));
+		}
+
+		[Test]
+		public void NavigateStructWithVector()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+				0x00010600, 0x12345678, 64, 0,
+				0x00010000,
+				0x3F800000,
+				0x40000000,
+				0x40400000));
+
+			Assert.That(
+				qb.GetArrayEndOffset(28),
+				Is.EqualTo(80));
+		}
+
+		[Test]
+		public void NavigateStructWithVectorAndInteger()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+
+				0x00010600, 0x11111111, 64, 80,
+				0x00010000,
+				0x3F800000,
+				0x40000000,
+				0x40400000,
+
+				0x00010100, 0x22222222, 100, 0));
+
+			Assert.That(
+				qb.GetArrayEndOffset(28),
+				Is.EqualTo(96));
+		}
+
+		[Test]
+		public void RejectTruncatedVector()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+				0x00010600, 0x12345678, 64, 0,
+				0x00010000,
+				0x3F800000,
+				0x40000000));
+
+			Assert.Throws<InvalidDataException>(
+				() => qb.GetArrayEndOffset(28));
+		}
+
+		[Test]
+		public void RejectTruncatedPair()
+		{
+			var qb = new GHQbReader(CreateQb(
+				0x00010A00, 1, 40,
+				0x00000100, 48,
+				0x00010500, 0x12345678, 64, 0,
+				0x00010000,
+				0x3F800000));
+
+			Assert.Throws<InvalidDataException>(
+				() => qb.GetArrayEndOffset(28));
+		}
     }
 }
