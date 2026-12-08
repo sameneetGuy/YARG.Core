@@ -89,7 +89,107 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
             TestContext.Out.WriteLine(
                 $"Chart header: {BitConverter.ToString(
                     chartData.Take(64).ToArray())}");
+			
+			var qb = new GHQbReader(chartData);
 
+			TestContext.Out.WriteLine(
+				$"QB declared size: {qb.DeclaredSize}");
+
+			string checksum = metadata.Checksum;
+
+			string[] candidateSections =
+			{
+				$"{checksum}_fretbars",
+				$"{checksum}_timesig",
+				$"{checksum}_song_easy",
+				$"{checksum}_song_medium",
+				$"{checksum}_song_hard",
+				$"{checksum}_song_expert",
+				$"{checksum}_song_rhythm_expert",
+				$"{checksum}_song_drum_expert",
+				$"{checksum}_vocals",
+				$"{checksum}_expert_star",
+				$"{checksum}_expert_tapping",
+				$"{checksum}_markers"
+			};
+
+			foreach (string section in candidateSections)
+			{
+				uint key = GHQbKey.Compute(section);
+
+				for (int offset = GHQbReader.HEADER_SIZE;
+					 offset <= qb.Length - 20;
+					 offset += 4)
+				{
+					if (qb.ReadUInt32(offset) !=
+						GHQbReader.TYPE_SECTION_ARRAY)
+					{
+						continue;
+					}
+
+					if (qb.ReadUInt32(offset + 4) != key)
+					{
+						continue;
+					}
+
+					uint pointer = qb.ReadUInt32(offset + 12);
+
+					if (pointer > (uint)(qb.Length - 8))
+					{
+						continue;
+					}
+
+					uint arrayType = qb.ReadType((int)pointer);
+
+					uint count = qb.ReadUInt32((int)pointer + 4);
+
+					TestContext.Out.WriteLine(
+						$"{section} | " +
+						$"Key=0x{key:X8} | " +
+						$"Section=0x{offset:X} | " +
+						$"Data=0x{pointer:X} | " +
+						$"Type=0x{arrayType:X8} | " +
+						$"Count={count}");
+
+					
+					if (arrayType == GHQbReader.TYPE_ARRAY_INTEGER)
+					{
+						int[] values = qb.ReadIntegerArray((int)pointer);
+
+						TestContext.Out.WriteLine(
+							$"First values: {string.Join(", ", values.Take(12))}");
+
+						// Decode Expert guitar notes
+						if (section == $"{checksum}_song_expert")
+						{
+							var notes = GHWTNoteReader.Read(values);
+
+							Assert.That(notes, Is.Not.Empty);
+
+							TestContext.Out.WriteLine(
+								$"Expert note events: {notes.Length}");
+
+							TestContext.Out.WriteLine(
+								$"HOPO events: {notes.Count(n => n.IsHopo)}");
+
+							TestContext.Out.WriteLine(
+								$"Open note events: {notes.Count(n => n.Open)}");
+
+							foreach (var note in notes.Take(12))
+							{
+								TestContext.Out.WriteLine(
+									$"Time={note.Time}ms | " +
+									$"Duration={note.Duration}ms | " +
+									$"Frets={Convert.ToString(note.FretMask, 2).PadLeft(6, '0')} | " +
+									$"HOPO={note.IsHopo} | " +
+									$"Flags=0x{note.AdditionalFlags:X}");
+							}
+						}
+					}
+
+				}
+			}
+			
             var qsEntry = entries.FirstOrDefault(e =>
                 e.Type == GHPakReader.TYPE_QS &&
                 e.Name == songKey);
