@@ -14,6 +14,7 @@
         Sng,
         ExCON,
         CON,
+        GHWTDE,
     }
 
     public enum VocalGender : byte
