@@ -3,6 +3,8 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using YARG.Core.IO.GuitarHero;
+using Melanchall.DryWetMidi.Interaction;
+using YARG.Core.Chart;
 
 namespace YARG.Core.UnitTests.IO.GuitarHero
 {
@@ -262,5 +264,169 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 				}
 			}
         }
+		
+		[Test]
+		public void ConvertRealWTDEPackageToSongChart()
+		{
+			string? directory = Environment.GetEnvironmentVariable(
+				"YARG_TEST_GHWTDE_SONG");
+
+			if (string.IsNullOrWhiteSpace(directory))
+			{
+				Assert.Ignore(
+					"GHWTDE test song directory not configured.");
+				return;
+			}
+
+			var metadata = GHWTDEIniReader.Read(
+				Path.Combine(directory, "song.ini"));
+
+			Assert.That(metadata, Is.Not.Null);
+
+			string checksum = metadata!.Checksum;
+
+			string pakPath = Directory.GetFiles(
+				Path.Combine(directory, "Content"),
+				"*_song.pak.xen").Single();
+
+			var entries = GHPakReader.ReadEntries(pakPath);
+
+			uint songKey = GHQbKey.Compute(checksum);
+
+			var chartEntry = entries.Single(e =>
+				e.Type == GHPakReader.TYPE_QB &&
+				e.Name == songKey);
+
+			byte[] chartData = GHPakReader.ReadEntry(
+				pakPath, chartEntry);
+
+			var qb = new GHQbReader(chartData);
+
+			int fretbarOffset = FindArraySection(
+				qb, $"{checksum}_fretbars");
+
+			int noteOffset = FindArraySection(
+				qb, $"{checksum}_song_expert");
+
+			int timeSignatureOffset = FindArraySection(
+				qb, $"{checksum}_timesig");
+
+			int[] fretbars = qb.ReadIntegerArray(
+				fretbarOffset);
+
+			int[] noteValues = qb.ReadIntegerArray(
+				noteOffset);
+
+			int[][] timeSignatures = qb.ReadIntegerArrayArray(
+				timeSignatureOffset);
+
+			var tempoMap = new GHTempoMap(fretbars);
+
+			var notes = GHWTNoteReader.Read(noteValues);
+
+			Assert.That(notes, Is.Not.Empty);
+
+			var midi = GHWTMidiConverter.Convert(
+				tempoMap,
+				notes,
+				timeSignatures);
+
+			var midiNotes = midi.GetNotes().ToArray();
+
+			Assert.That(midiNotes, Is.Not.Empty);
+
+			int expectedMidiNotes = 0;
+
+			foreach (var note in notes)
+			{
+				for (int fret = 0; fret < 6; fret++)
+				{
+					if ((note.FretMask & (1 << fret)) != 0)
+					{
+						expectedMidiNotes++;
+					}
+				}
+			}
+
+			TestContext.Out.WriteLine(
+				$"Song: {metadata.Title}");
+
+			TestContext.Out.WriteLine(
+				$"GH note events: {notes.Length}");
+
+			TestContext.Out.WriteLine(
+				$"Expected MIDI notes: {expectedMidiNotes}");
+
+			TestContext.Out.WriteLine(
+				$"Actual MIDI notes: {midiNotes.Length}");
+
+			Assert.That(midiNotes.Length,
+				Is.EqualTo(expectedMidiNotes));
+
+			var parseSettings = ParseSettings.Default_Midi;
+
+			var songChart = SongChart.FromMidi(
+				in parseSettings, midi);
+
+			Assert.That(songChart, Is.Not.Null);
+
+			TestContext.Out.WriteLine(
+				"SongChart successfully created from GHWTDE package.");
+		}
+		
+		private static int FindArraySection(
+			GHQbReader qb, string sectionName)
+		{
+			uint key = GHQbKey.Compute(sectionName);
+
+			int result = -1;
+
+			for (int offset = GHQbReader.HEADER_SIZE;
+				 offset <= qb.Length - 20;
+				 offset += 4)
+			{
+				if (qb.ReadUInt32(offset) !=
+					GHQbReader.TYPE_SECTION_ARRAY)
+				{
+					continue;
+				}
+
+				if (qb.ReadUInt32(offset + 4) != key)
+				{
+					continue;
+				}
+
+				uint pointer = qb.ReadUInt32(offset + 12);
+
+				if (pointer > (uint)(qb.Length - 8))
+				{
+					continue;
+				}
+
+				uint type = qb.ReadType((int)pointer);
+
+				if (type != GHQbReader.TYPE_ARRAY_INTEGER &&
+					type != GHQbReader.TYPE_ARRAY_ARRAY)
+				{
+					continue;
+				}
+
+				if (result != -1)
+				{
+					throw new InvalidDataException(
+						$"Duplicate QB section: {sectionName}");
+				}
+
+				result = (int)pointer;
+			}
+
+			if (result == -1)
+			{
+				throw new InvalidDataException(
+					$"QB section not found: {sectionName}");
+			}
+
+			return result;
+		}
     }
 }
