@@ -320,6 +320,18 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 			int[][] timeSignatures = qb.ReadIntegerArrayArray(
 				timeSignatureOffset);
 
+			int starPowerOffset = FindArraySection(
+				qb, $"{checksum}_expert_star");
+
+			int tappingOffset = FindArraySection(
+				qb, $"{checksum}_expert_tapping");
+
+			int[][] starPowerPhrases = qb.ReadIntegerArrayArray(
+				starPowerOffset);
+
+			int[][] tappingPhrases = qb.ReadIntegerArrayArray(
+				tappingOffset);
+
 			var tempoMap = new GHTempoMap(fretbars);
 
 			var notes = GHWTNoteReader.Read(noteValues);
@@ -329,7 +341,9 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 			var midi = GHWTMidiConverter.Convert(
 				tempoMap,
 				notes,
-				timeSignatures);
+				timeSignatures,
+				starPowerPhrases,
+				tappingPhrases);
 
 			var midiNotes = midi.GetNotes()
 				.Where(n =>
@@ -453,9 +467,15 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 					fretMaskMismatches++;
 				}
 
-				var expectedType = ghNote.IsHopo
-					? GuitarNoteType.Hopo
-					: GuitarNoteType.Strum;
+				bool isTap = tappingPhrases.Any(phrase =>
+					ghNote.Time >= phrase[0] &&
+					ghNote.Time < (long)phrase[0] + phrase[1]);
+
+				var expectedType = isTap
+					? GuitarNoteType.Tap
+					: ghNote.IsHopo
+						? GuitarNoteType.Hopo
+						: GuitarNoteType.Strum;
 
 				if (yargNote.Type != expectedType)
 				{
@@ -500,7 +520,103 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 				Is.Zero,
 				"GH and YARG note types differ.");
 
-			
+			int expectedTapCount = 0;
+			int expectedStarPowerNoteCount = 0;
+			int starPowerMismatches = 0;
+
+			for (int i = 0; i < notes.Length; i++)
+			{
+				var ghNote = notes[i];
+				var yargNote = chartNotes[i];
+
+				bool expectedTap = tappingPhrases.Any(phrase =>
+					ghNote.Time >= phrase[0] &&
+					ghNote.Time < (long)phrase[0] + phrase[1]);
+
+				bool expectedStarPower = starPowerPhrases.Any(phrase =>
+					ghNote.Time >= phrase[0] &&
+					ghNote.Time < (long)phrase[0] + phrase[1]);
+
+				if (expectedTap)
+				{
+					expectedTapCount++;
+				}
+
+				if (expectedStarPower)
+				{
+					expectedStarPowerNoteCount++;
+				}
+
+				if (yargNote.IsStarPower != expectedStarPower)
+				{
+					starPowerMismatches++;
+
+					if (starPowerMismatches <= 10)
+					{
+						TestContext.Out.WriteLine(
+							$"Star Power mismatch at {ghNote.Time}ms");
+					}
+				}
+			}
+
+			int actualTapCount = chartNotes.Count(n => n.IsTap);
+
+			int actualStarPowerNoteCount =
+				chartNotes.Count(n => n.IsStarPower);
+
+			int actualStarPowerPhraseCount =
+				chartNotes.Count(n => n.IsStarPowerStart);
+
+			int actualStarPowerEndCount =
+				chartNotes.Count(n => n.IsStarPowerEnd);
+
+			TestContext.Out.WriteLine(
+				$"GH tapping phrases: {tappingPhrases.Length}");
+
+			TestContext.Out.WriteLine(
+				$"Expected tap events: {expectedTapCount}");
+
+			TestContext.Out.WriteLine(
+				$"YARG tap events: {actualTapCount}");
+
+			TestContext.Out.WriteLine(
+				$"GH Star Power phrases: {starPowerPhrases.Length}");
+
+			TestContext.Out.WriteLine(
+				$"YARG Star Power starts: {actualStarPowerPhraseCount}");
+
+			TestContext.Out.WriteLine(
+				$"YARG Star Power ends: {actualStarPowerEndCount}");
+
+			TestContext.Out.WriteLine(
+				$"Expected Star Power events: {expectedStarPowerNoteCount}");
+
+			TestContext.Out.WriteLine(
+				$"YARG Star Power events: {actualStarPowerNoteCount}");
+
+			TestContext.Out.WriteLine(
+				$"Star Power mismatches: {starPowerMismatches}");
+
+			Assert.That(
+				actualTapCount,
+				Is.EqualTo(expectedTapCount));
+
+			Assert.That(
+				actualStarPowerPhraseCount,
+				Is.EqualTo(starPowerPhrases.Length));
+
+			Assert.That(
+				actualStarPowerEndCount,
+				Is.EqualTo(starPowerPhrases.Length));
+
+			Assert.That(
+				actualStarPowerNoteCount,
+				Is.EqualTo(expectedStarPowerNoteCount));
+
+			Assert.That(
+				starPowerMismatches,
+				Is.Zero);
+
 			double maximumTimingError = 0;
 			double totalTimingError = 0;
 

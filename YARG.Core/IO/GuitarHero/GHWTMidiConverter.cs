@@ -14,27 +14,33 @@ namespace YARG.Core.IO.GuitarHero
 		private const int EXPERT_OPEN = 95;
 		private const int EXPERT_FORCE_HOPO = 101;
 		private const int EXPERT_FORCE_STRUM = 102;
+		private const int STAR_POWER = 116;
 
-        public static MidiFile Convert(
-            GHTempoMap tempoMap,
-            GHWTNote[] notes,
-            int[][] timeSignatures)
-        {
-            var tempoTrack = CreateTempoTrack(
-                tempoMap, timeSignatures);
+		public static MidiFile Convert(
+			GHTempoMap tempoMap,
+			GHWTNote[] notes,
+			int[][] timeSignatures,
+			int[][]? starPowerPhrases = null,
+			int[][]? tappingPhrases = null)
+		{
+			var tempoTrack = CreateTempoTrack(
+				tempoMap, timeSignatures);
 
-            var guitarTrack = CreateGuitarTrack(
-                tempoMap, notes);
+			var guitarTrack = CreateGuitarTrack(
+				tempoMap,
+				notes,
+				starPowerPhrases ?? Array.Empty<int[]>(),
+				tappingPhrases ?? Array.Empty<int[]>());
 
-            var midi = new MidiFile(
-                tempoTrack, guitarTrack);
+			var midi = new MidiFile(
+				tempoTrack, guitarTrack);
 
-            midi.TimeDivision =
-                new TicksPerQuarterNoteTimeDivision(
-                    checked((short)tempoMap.Resolution));
+			midi.TimeDivision =
+				new TicksPerQuarterNoteTimeDivision(
+					checked((short)tempoMap.Resolution));
 
-            return midi;
-        }
+			return midi;
+		}
 
         private static TrackChunk CreateTempoTrack(
             GHTempoMap tempoMap,
@@ -99,7 +105,9 @@ namespace YARG.Core.IO.GuitarHero
 
 		private static TrackChunk CreateGuitarTrack(
 			GHTempoMap tempoMap,
-			GHWTNote[] notes)
+			GHWTNote[] notes,
+			int[][] starPowerPhrases,
+			int[][] tappingPhrases)
 		{
 			var events = new List<(long Tick, MidiEvent Event)>();
 
@@ -107,7 +115,6 @@ namespace YARG.Core.IO.GuitarHero
 				0,
 				new SequenceTrackNameEvent("PART GUITAR")));
 
-			// Enable enhanced open notes.
 			events.Add((
 				0,
 				new TextEvent(
@@ -146,7 +153,6 @@ namespace YARG.Core.IO.GuitarHero
 						end);
 				}
 
-				// Explicitly preserve the GH note type.
 				if (note.FretMask != 0)
 				{
 					int marker = note.IsHopo
@@ -161,7 +167,58 @@ namespace YARG.Core.IO.GuitarHero
 				}
 			}
 
+			AddPhraseMarkers(
+				events,
+				tempoMap,
+				starPowerPhrases,
+				STAR_POWER);
+
+			AddPhraseMarkers(
+				events,
+				tempoMap,
+				tappingPhrases,
+				MidIOHelper.TAP_NOTE_CH);
+
 			return BuildTrack(events);
+		}
+
+		private static void AddPhraseMarkers(
+			List<(long Tick, MidiEvent Event)> events,
+			GHTempoMap tempoMap,
+			int[][] phrases,
+			int marker)
+		{
+			foreach (var phrase in phrases)
+			{
+				if (phrase.Length != 2 &&
+					phrase.Length != 3)
+				{
+					throw new InvalidDataException(
+						"Invalid Guitar Hero phrase.");
+				}
+
+				int time = phrase[0];
+				int duration = phrase[1];
+
+				if (time < 0 || duration < 0)
+				{
+					throw new InvalidDataException(
+						"Invalid Guitar Hero phrase timing.");
+				}
+
+				long start = tempoMap.MillisecondsToTicks(time);
+
+				long end = tempoMap.MillisecondsToTicks(
+					checked(time + duration));
+
+				end = Math.Max(start + 1, end);
+
+				AddNote(
+					events,
+					marker,
+					start,
+					end);
+			}
 		}
 
         private static void AddNote(
