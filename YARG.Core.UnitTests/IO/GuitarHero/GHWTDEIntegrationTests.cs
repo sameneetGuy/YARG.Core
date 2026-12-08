@@ -186,7 +186,21 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 							}
 						}
 					}
+					else if (arrayType == GHQbReader.TYPE_ARRAY_ARRAY)
+					{
+						int[][] arrays = qb.ReadIntegerArrayArray(
+							(int)pointer);
 
+						TestContext.Out.WriteLine(
+							$"Nested arrays: {arrays.Length}");
+
+						for (int i = 0; i < arrays.Length; i++)
+						{
+							TestContext.Out.WriteLine(
+								$"  [{i:D2}] " +
+								string.Join(", ", arrays[i]));
+						}
+					}
 				}
 			}
 			

@@ -106,6 +106,68 @@ namespace YARG.Core.IO.GuitarHero
 
             return result;
         }
+		
+		
+		public int[][] ReadIntegerArrayArray(int offset)
+		{
+			if (ReadType(offset) != TYPE_ARRAY_ARRAY)
+			{
+				throw new InvalidDataException(
+					$"Expected nested array at 0x{offset:X}.");
+			}
+
+			ValidateRange(offset, 8);
+
+			uint count = ReadUInt32(offset + 4);
+
+			if (count == 0)
+			{
+				return Array.Empty<int[]>();
+			}
+
+			ValidateRange(offset, 12);
+
+			uint pointer = ReadUInt32(offset + 8);
+
+			if (pointer > int.MaxValue ||
+				count > int.MaxValue / 4)
+			{
+				throw new InvalidDataException(
+					"Invalid nested array size or pointer.");
+			}
+
+			int dataOffset = (int)pointer;
+
+			if (count == 1)
+			{
+				return new[]
+				{
+					ReadIntegerArray(dataOffset)
+				};
+			}
+
+			ValidateRange(dataOffset, (int)count * 4);
+
+			var result = new int[(int)count][];
+
+			for (int i = 0; i < result.Length; i++)
+			{
+				uint childPointer = ReadUInt32(
+					dataOffset + i * 4);
+
+				if (childPointer > int.MaxValue)
+				{
+					throw new InvalidDataException(
+						"Invalid QB child array pointer.");
+				}
+
+				result[i] = ReadIntegerArray(
+					(int)childPointer);
+			}
+
+			return result;
+		}
+
 
         private void ValidateRange(int offset, int size)
         {

@@ -153,5 +153,130 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
             Assert.Throws<InvalidDataException>(() =>
                 reader.ReadIntegerArray(28));
         }
+		
+		[Test]
+		public void ReadIntegerArrayArray_ReadsMultipleChildren()
+		{
+			byte[] data = CreateQb();
+
+			WriteUInt32(data, 28,
+				GHQbReader.TYPE_ARRAY_ARRAY);
+
+			WriteUInt32(data, 32, 2);
+			WriteUInt32(data, 36, 40);
+
+			// Child pointer table
+			WriteUInt32(data, 40, 48);
+			WriteUInt32(data, 44, 80);
+
+			// First child
+			WriteUInt32(data, 48,
+				GHQbReader.TYPE_ARRAY_INTEGER);
+
+			WriteUInt32(data, 52, 3);
+			WriteUInt32(data, 56, 60);
+
+			WriteUInt32(data, 60, 0);
+			WriteUInt32(data, 64, 4);
+			WriteUInt32(data, 68, 4);
+
+			// Second child
+			WriteUInt32(data, 80,
+				GHQbReader.TYPE_ARRAY_INTEGER);
+
+			WriteUInt32(data, 84, 3);
+			WriteUInt32(data, 88, 92);
+
+			WriteUInt32(data, 92, 2000);
+			WriteUInt32(data, 96, 3);
+			WriteUInt32(data, 100, 4);
+
+			var reader = new GHQbReader(data);
+			var arrays = reader.ReadIntegerArrayArray(28);
+
+			Assert.That(arrays.Length, Is.EqualTo(2));
+
+			Assert.That(arrays[0],
+				Is.EqualTo(new[] { 0, 4, 4 }));
+
+			Assert.That(arrays[1],
+				Is.EqualTo(new[] { 2000, 3, 4 }));
+		}
+
+		[Test]
+		public void ReadIntegerArrayArray_ReadsSingleChild()
+		{
+			byte[] data = CreateQb();
+
+			WriteUInt32(data, 28,
+				GHQbReader.TYPE_ARRAY_ARRAY);
+
+			WriteUInt32(data, 32, 1);
+			WriteUInt32(data, 36, 40);
+
+			WriteUInt32(data, 40,
+				GHQbReader.TYPE_ARRAY_INTEGER);
+
+			WriteUInt32(data, 44, 1);
+			WriteUInt32(data, 48, 500);
+
+			var reader = new GHQbReader(data);
+			var arrays = reader.ReadIntegerArrayArray(28);
+
+			Assert.That(arrays.Length, Is.EqualTo(1));
+			Assert.That(arrays[0], Is.EqualTo(new[] { 500 }));
+		}
+
+		[Test]
+		public void ReadIntegerArrayArray_ReadsEmptyArray()
+		{
+			byte[] data = CreateQb();
+
+			WriteUInt32(data, 28,
+				GHQbReader.TYPE_ARRAY_ARRAY);
+
+			WriteUInt32(data, 32, 0);
+
+			var reader = new GHQbReader(data);
+
+			Assert.That(
+				reader.ReadIntegerArrayArray(28),
+				Is.Empty);
+		}
+
+		[Test]
+		public void ReadIntegerArrayArray_RejectsInvalidPointer()
+		{
+			byte[] data = CreateQb();
+
+			WriteUInt32(data, 28,
+				GHQbReader.TYPE_ARRAY_ARRAY);
+
+			WriteUInt32(data, 32, 2);
+			WriteUInt32(data, 36, 9999);
+
+			var reader = new GHQbReader(data);
+
+			Assert.Throws<InvalidDataException>(() =>
+				reader.ReadIntegerArrayArray(28));
+		}
+
+		[Test]
+		public void ReadIntegerArrayArray_RejectsInvalidChild()
+		{
+			byte[] data = CreateQb();
+
+			WriteUInt32(data, 28,
+				GHQbReader.TYPE_ARRAY_ARRAY);
+
+			WriteUInt32(data, 32, 1);
+			WriteUInt32(data, 36, 9999);
+
+			var reader = new GHQbReader(data);
+
+			Assert.Throws<InvalidDataException>(() =>
+				reader.ReadIntegerArrayArray(28));
+		}
+
     }
 }
