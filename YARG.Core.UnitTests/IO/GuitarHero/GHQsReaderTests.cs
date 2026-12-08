@@ -97,5 +97,20 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
             Assert.That(strings[0x12345678u],
                 Is.EqualTo("Introdução"));
         }
+
+		[Test]
+		public void Read_AcceptsEmptyUtf16Qs()
+		{
+			byte[] data =
+			{
+				0xFF, 0xFE,
+				0x0A, 0x00,
+				0x0A, 0x00
+			};
+
+			var strings = GHQsReader.Read(data);
+
+			Assert.That(strings, Is.Empty);
+		}
     }
 }

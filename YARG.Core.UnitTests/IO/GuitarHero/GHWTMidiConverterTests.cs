@@ -457,5 +457,150 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 					}));
 		}
 
+		[Test]
+		public void Convert_PreservesOverlappingSameFretNotes()
+		{
+			var tempoMap = new GHTempoMap(
+				new[] { 0, 500, 1000, 1500, 2000 });
+
+			var notes = new[]
+			{
+				new GHWTNote(500, 0x0004003Fu),
+				new GHWTNote(550, 0x0004003Fu)
+			};
+
+			var midi = GHWTMidiConverter.Convert(
+				tempoMap,
+				notes,
+				new[] { new[] { 0, 4, 4 } });
+
+			var parseSettings = ParseSettings.Default_Midi;
+
+			var chart = SongChart.FromMidi(
+				in parseSettings, midi);
+
+			var difficulty = chart.FiveFretGuitar
+				.GetDifficulty(YARG.Core.Difficulty.Expert);
+
+			Assert.That(difficulty.Notes.Count, Is.EqualTo(2));
+
+			Assert.That(
+				difficulty.GetTotalNoteCount(),
+				Is.EqualTo(2));
+
+			Assert.That(
+				difficulty.Notes[0].Tick,
+				Is.EqualTo(480));
+
+			Assert.That(
+				difficulty.Notes[1].Tick,
+				Is.EqualTo(528));
+		}
+
+		[Test]
+		public void Convert_TruncatesOnlyOverlappingSameFret()
+		{
+			var tempoMap = new GHTempoMap(
+				new[] { 0, 500, 1000, 1500, 2000 });
+
+			var notes = new[]
+			{
+				new GHWTNote(500, 0x000401F4u),
+				new GHWTNote(750, 0x0004003Fu)
+			};
+
+			var midi = GHWTMidiConverter.Convert(
+				tempoMap,
+				notes,
+				new[] { new[] { 0, 4, 4 } });
+
+			var yellowNotes = midi.GetNotes()
+				.Where(n => (int)n.NoteNumber == 98)
+				.OrderBy(n => n.Time)
+				.ToArray();
+
+			Assert.That(yellowNotes.Length, Is.EqualTo(2));
+
+			Assert.That(
+				yellowNotes[0].Time,
+				Is.EqualTo(480));
+
+			Assert.That(
+				yellowNotes[0].Length,
+				Is.EqualTo(240));
+
+			Assert.That(
+				yellowNotes[0].Time + yellowNotes[0].Length,
+				Is.EqualTo(yellowNotes[1].Time));
+		}
+
+		[Test]
+		public void Convert_PreservesDifferentFretOverlaps()
+		{
+			var tempoMap = new GHTempoMap(
+				new[] { 0, 500, 1000, 1500, 2000 });
+
+			var notes = new[]
+			{
+				new GHWTNote(500, 0x000101F4u),
+				new GHWTNote(750, 0x0002003Fu)
+			};
+
+			var midi = GHWTMidiConverter.Convert(
+				tempoMap,
+				notes,
+				new[] { new[] { 0, 4, 4 } });
+
+			var green = midi.GetNotes()
+				.Single(n => (int)n.NoteNumber == 96);
+
+			var red = midi.GetNotes()
+				.Single(n => (int)n.NoteNumber == 97);
+
+			Assert.That(green.Length, Is.EqualTo(480));
+
+			Assert.That(
+				green.Time + green.Length,
+				Is.GreaterThan(red.Time));
+		}
+
+		[Test]
+		public void Convert_TruncatesOnlyRepeatedFretInChord()
+		{
+			var tempoMap = new GHTempoMap(
+				new[] { 0, 500, 1000, 1500, 2000 });
+
+			var notes = new[]
+			{
+				// Green + Red, duration 500 ms.
+				new GHWTNote(500, 0x000301F4u),
+
+				// Red, duration 63 ms.
+				new GHWTNote(750, 0x0002003Fu)
+			};
+
+			var midi = GHWTMidiConverter.Convert(
+				tempoMap,
+				notes,
+				new[] { new[] { 0, 4, 4 } });
+
+			var green = midi.GetNotes()
+				.Single(n => (int)n.NoteNumber == 96);
+
+			var reds = midi.GetNotes()
+				.Where(n => (int)n.NoteNumber == 97)
+				.OrderBy(n => n.Time)
+				.ToArray();
+
+			Assert.That(reds.Length, Is.EqualTo(2));
+
+			Assert.That(green.Length, Is.EqualTo(480));
+
+			Assert.That(reds[0].Length, Is.EqualTo(240));
+
+			Assert.That(
+				reds[0].Time + reds[0].Length,
+				Is.EqualTo(reds[1].Time));
+		}
 	}
 }

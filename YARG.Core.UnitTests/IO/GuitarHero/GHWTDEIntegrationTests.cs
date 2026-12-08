@@ -41,11 +41,11 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
             Assert.That(entries, Is.Not.Empty);
 
             var chartEntry = GHWTDEChartLocator.FindChartEntry(
-				pakPath,
-				entries,
-				metadata.Checksum);
+                pakPath,
+                entries,
+                metadata.Checksum);
 
-			byte[] chartData = GHPakReader.ReadEntry(pakPath, chartEntry);
+            byte[] chartData = GHPakReader.ReadEntry(pakPath, chartEntry);
 
             Assert.That(chartData.Length, Is.EqualTo(chartEntry.Size));
             Assert.That(chartData.Length, Is.GreaterThanOrEqualTo(GHQbReader.HEADER_SIZE));
@@ -100,7 +100,11 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
                 byte[] qsData = GHPakReader.ReadEntry(pakPath, qsEntry);
                 var strings = GHQsReader.Read(qsData);
 
-                Assert.That(strings, Is.Not.Empty);
+                if (strings.Count == 0)
+                {
+                    TestContext.Out.WriteLine(
+                        "QS contains no parsed strings.");
+                }
 
                 TestContext.Out.WriteLine($"QS strings: {strings.Count}");
             }
@@ -132,12 +136,10 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
             var entries = GHPakReader.ReadEntries(pakPath);
 
-            uint songKey = GHQbKey.Compute(checksum);
-
             var chartEntry = GHWTDEChartLocator.FindChartEntry(
-				pakPath,
-				entries,
-				metadata.Checksum);
+                pakPath,
+                entries,
+                metadata.Checksum);
 
             byte[] chartData = GHPakReader.ReadEntry(
                 pakPath, chartEntry);
@@ -513,203 +515,93 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
             }
         }
 
-		[Test]
-		public void LoadRealWTDEPackageThroughChartLoader()
-		{
-			string? directory = Environment.GetEnvironmentVariable(
-				"YARG_TEST_GHWTDE_SONG");
+        [Test]
+        public void LoadRealWTDEPackageThroughChartLoader()
+        {
+            string? directory = Environment.GetEnvironmentVariable(
+                "YARG_TEST_GHWTDE_SONG");
 
-			if (string.IsNullOrWhiteSpace(directory))
-			{
-				Assert.Ignore(
-					"GHWTDE test song directory not configured.");
-				return;
-			}
+            if (string.IsNullOrWhiteSpace(directory))
+            {
+                Assert.Ignore(
+                    "GHWTDE test song directory not configured.");
+                return;
+            }
 
-			var data = GHWTDEChartLoader.ReadChartData(directory);
+            var data = GHWTDEChartLoader.ReadChartData(directory);
 
-			var chart = GHWTDEChartLoader.Load(directory);
+            var chart = GHWTDEChartLoader.Load(directory);
 
-			Assert.That(chart, Is.Not.Null);
+            Assert.That(chart, Is.Not.Null);
 
-			var difficulty = chart.FiveFretGuitar
-				.GetDifficulty(YARG.Core.Difficulty.Expert);
+            var difficulty = chart.FiveFretGuitar
+                .GetDifficulty(YARG.Core.Difficulty.Expert);
 
-			Assert.That(data.Fretbars.Length,
-				Is.GreaterThanOrEqualTo(2));
+            Assert.That(data.Fretbars.Length,
+                Is.GreaterThanOrEqualTo(2));
 
-			Assert.That(data.TimeSignatures, Is.Not.Empty);
+            Assert.That(data.TimeSignatures, Is.Not.Empty);
 
-			Assert.That(data.GuitarExpertNotes, Is.Not.Empty);
+            Assert.That(data.GuitarExpertNotes, Is.Not.Empty);
 
-			Assert.That(
-				difficulty.Notes.Count,
-				Is.EqualTo(data.GuitarExpertNotes.Length));
+            Assert.That(
+                difficulty.Notes.Count,
+                Is.EqualTo(data.GuitarExpertNotes.Length));
 
-			int expectedIndividualNotes = 0;
+            int expectedIndividualNotes = 0;
 
-			foreach (var note in data.GuitarExpertNotes)
-			{
-				for (int fret = 0; fret < 6; fret++)
-				{
-					if ((note.FretMask & (1 << fret)) != 0)
-					{
-						expectedIndividualNotes++;
-					}
-				}
-			}
+            foreach (var note in data.GuitarExpertNotes)
+            {
+                for (int fret = 0; fret < 6; fret++)
+                {
+                    if ((note.FretMask & (1 << fret)) != 0)
+                    {
+                        expectedIndividualNotes++;
+                    }
+                }
+            }
 
-			int actualIndividualNotes =
-				difficulty.GetTotalNoteCount();
+            int actualIndividualNotes =
+                difficulty.GetTotalNoteCount();
 
-			Assert.That(
-				actualIndividualNotes,
-				Is.EqualTo(expectedIndividualNotes));
+            Assert.That(
+                actualIndividualNotes,
+                Is.EqualTo(expectedIndividualNotes));
 
-			double maximumTimingError = 0;
+            double maximumTimingError = 0;
 
-			for (int i = 0; i < difficulty.Notes.Count; i++)
-			{
-				double expectedTime =
-					data.GuitarExpertNotes[i].Time / 1000.0;
+            for (int i = 0; i < difficulty.Notes.Count; i++)
+            {
+                double expectedTime =
+                    data.GuitarExpertNotes[i].Time / 1000.0;
 
-				double actualTime =
-					difficulty.Notes[i].Time;
+                double actualTime =
+                    difficulty.Notes[i].Time;
 
-				maximumTimingError = Math.Max(
-					maximumTimingError,
-					Math.Abs(expectedTime - actualTime));
-			}
+                maximumTimingError = Math.Max(
+                    maximumTimingError,
+                    Math.Abs(expectedTime - actualTime));
+            }
 
-			Assert.That(
-				maximumTimingError,
-				Is.LessThanOrEqualTo(0.002));
+            Assert.That(
+                maximumTimingError,
+                Is.LessThanOrEqualTo(0.002));
 
-			TestContext.Out.WriteLine(
-				"GHWTDEChartLoader successfully loaded song.");
+            TestContext.Out.WriteLine(
+                "GHWTDEChartLoader successfully loaded song.");
 
-			TestContext.Out.WriteLine(
-				$"Fretbars: {data.Fretbars.Length}");
+            TestContext.Out.WriteLine(
+                $"Fretbars: {data.Fretbars.Length}");
 
-			TestContext.Out.WriteLine(
-				$"Expert events: {difficulty.Notes.Count}");
+            TestContext.Out.WriteLine(
+                $"Expert events: {difficulty.Notes.Count}");
 
-			TestContext.Out.WriteLine(
-				$"Individual notes: {actualIndividualNotes}");
+            TestContext.Out.WriteLine(
+                $"Individual notes: {actualIndividualNotes}");
 
-			TestContext.Out.WriteLine(
-				$"Maximum timing error: " +
-				$"{maximumTimingError * 1000:F6}ms");
-		}
-
-		[Test]
-		[Explicit]
-		public void DiagnoseWTDEPakEntries()
-		{
-			string? directory = Environment.GetEnvironmentVariable(
-				"YARG_TEST_GHWTDE_SONG");
-
-			if (string.IsNullOrWhiteSpace(directory))
-			{
-				Assert.Ignore("WTDE song directory not configured.");
-				return;
-			}
-
-			var metadata = GHWTDEIniReader.Read(
-				Path.Combine(directory, "song.ini"));
-
-			Assert.That(metadata, Is.Not.Null);
-
-			string checksum = metadata!.Checksum;
-
-			uint songKey = GHQbKey.Compute(checksum);
-
-			string pakPath = Directory.GetFiles(
-				Path.Combine(directory, "Content"),
-				"*_song.pak.xen").Single();
-
-			var entries = GHPakReader.ReadEntries(pakPath);
-
-			TestContext.Out.WriteLine(
-				$"Song: {metadata.Title}");
-
-			TestContext.Out.WriteLine(
-				$"Artist: {metadata.Artist}");
-
-			TestContext.Out.WriteLine(
-				$"Checksum: {checksum}");
-
-			TestContext.Out.WriteLine(
-				$"Song key: 0x{songKey:X8}");
-
-			TestContext.Out.WriteLine(
-				$"PAK: {pakPath}");
-
-			TestContext.Out.WriteLine(
-				$"Total entries: {entries.Count}");
-
-			foreach (var entry in entries)
-			{
-				TestContext.Out.WriteLine(
-					$"Type=0x{entry.Type:X8} | " +
-					$"Name=0x{entry.Name:X8} | " +
-					$"FullName=0x{entry.FullName:X8} | " +
-					$"Context=0x{entry.AssetContext:X8} | " +
-					$"Parent=0x{entry.Parent:X8} | " +
-					$"Offset=0x{entry.Offset:X8} | " +
-					$"Size={entry.Size} | " +
-					$"Flags=0x{entry.Flags:X8}");
-			}
-
-			TestContext.Out.WriteLine(
-				"=== QB CANDIDATES ===");
-
-			foreach (var entry in entries.Where(
-				e => e.Type == GHPakReader.TYPE_QB))
-			{
-				TestContext.Out.WriteLine(
-					$"QB Name=0x{entry.Name:X8} | " +
-					$"FullName=0x{entry.FullName:X8} | " +
-					$"Size={entry.Size}");
-
-				try
-				{
-					byte[] data = GHPakReader.ReadEntry(
-						pakPath, entry);
-
-					var qb = new GHQbReader(data);
-
-					var sections = qb.BuildSectionIndex();
-
-					string[] expectedSections =
-					{
-						$"{checksum}_fretbars",
-						$"{checksum}_timesig",
-						$"{checksum}_song_expert",
-						$"{checksum}_expert_star",
-						$"{checksum}_expert_tapping"
-					};
-
-					foreach (string name in expectedSections)
-					{
-						uint key = GHQbKey.Compute(name);
-
-						bool exists = sections.ContainsKey(key);
-
-						TestContext.Out.WriteLine(
-							$"  {name} | " +
-							$"Key=0x{key:X8} | " +
-							$"Exists={exists}");
-					}
-				}
-				catch (Exception ex)
-				{
-					TestContext.Out.WriteLine(
-						$"  QB inspection failed: " +
-						$"{ex.GetType().Name}: {ex.Message}");
-				}
-			}
-		}
-
+            TestContext.Out.WriteLine(
+                $"Maximum timing error: " +
+                $"{maximumTimingError * 1000:F6}ms");
+        }
     }
 }

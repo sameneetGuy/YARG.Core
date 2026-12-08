@@ -11,36 +11,36 @@ namespace YARG.Core.IO.GuitarHero
     internal static class GHWTMidiConverter
     {
         private const int EXPERT_GREEN = 96;
-		private const int EXPERT_OPEN = 95;
-		private const int EXPERT_FORCE_HOPO = 101;
-		private const int EXPERT_FORCE_STRUM = 102;
-		private const int STAR_POWER = 116;
+        private const int EXPERT_OPEN = 95;
+        private const int EXPERT_FORCE_HOPO = 101;
+        private const int EXPERT_FORCE_STRUM = 102;
+        private const int STAR_POWER = 116;
 
-		public static MidiFile Convert(
-			GHTempoMap tempoMap,
-			GHWTNote[] notes,
-			int[][] timeSignatures,
-			int[][]? starPowerPhrases = null,
-			int[][]? tappingPhrases = null)
-		{
-			var tempoTrack = CreateTempoTrack(
-				tempoMap, timeSignatures);
+        public static MidiFile Convert(
+            GHTempoMap tempoMap,
+            GHWTNote[] notes,
+            int[][] timeSignatures,
+            int[][]? starPowerPhrases = null,
+            int[][]? tappingPhrases = null)
+        {
+            var tempoTrack = CreateTempoTrack(
+                tempoMap, timeSignatures);
 
-			var guitarTrack = CreateGuitarTrack(
-				tempoMap,
-				notes,
-				starPowerPhrases ?? Array.Empty<int[]>(),
-				tappingPhrases ?? Array.Empty<int[]>());
+            var guitarTrack = CreateGuitarTrack(
+                tempoMap,
+                notes,
+                starPowerPhrases ?? Array.Empty<int[]>(),
+                tappingPhrases ?? Array.Empty<int[]>());
 
-			var midi = new MidiFile(
-				tempoTrack, guitarTrack);
+            var midi = new MidiFile(
+                tempoTrack, guitarTrack);
 
-			midi.TimeDivision =
-				new TicksPerQuarterNoteTimeDivision(
-					checked((short)tempoMap.Resolution));
+            midi.TimeDivision =
+                new TicksPerQuarterNoteTimeDivision(
+                    checked((short)tempoMap.Resolution));
 
-			return midi;
-		}
+            return midi;
+        }
 
         private static TrackChunk CreateTempoTrack(
             GHTempoMap tempoMap,
@@ -103,123 +103,123 @@ namespace YARG.Core.IO.GuitarHero
             return BuildTrack(events);
         }
 
-		private static TrackChunk CreateGuitarTrack(
-			GHTempoMap tempoMap,
-			GHWTNote[] notes,
-			int[][] starPowerPhrases,
-			int[][] tappingPhrases)
-		{
-			var events = new List<(long Tick, MidiEvent Event)>();
+        private static TrackChunk CreateGuitarTrack(
+            GHTempoMap tempoMap,
+            GHWTNote[] notes,
+            int[][] starPowerPhrases,
+            int[][] tappingPhrases)
+        {
+            var events = new List<(long Tick, MidiEvent Event)>();
 
-			events.Add((
-				0,
-				new SequenceTrackNameEvent("PART GUITAR")));
+            events.Add((
+                0,
+                new SequenceTrackNameEvent("PART GUITAR")));
 
-			events.Add((
-				0,
-				new TextEvent(
-					$"[{MidIOHelper.ENHANCED_OPENS_TEXT}]")));
+            events.Add((
+                0,
+                new TextEvent(
+                    $"[{MidIOHelper.ENHANCED_OPENS_TEXT}]")));
 
-			foreach (var note in notes)
-			{
-				long start = tempoMap.MillisecondsToTicks(
-					note.Time);
+            var fretEndTicks = CalculateFretEndTicks(
+                tempoMap, notes);
 
-				long end = tempoMap.MillisecondsToTicks(
-					checked(note.Time + note.Duration));
+            for (int i = 0; i < notes.Length; i++)
+            {
+                var note = notes[i];
 
-				end = Math.Max(start + 1, end);
+                long start = tempoMap.MillisecondsToTicks(
+                    note.Time);
 
-				for (int fret = 0; fret < 5; fret++)
-				{
-					if ((note.FretMask & (1 << fret)) == 0)
-					{
-						continue;
-					}
+                for (int fret = 0; fret < 5; fret++)
+                {
+                    if ((note.FretMask & (1 << fret)) == 0)
+                    {
+                        continue;
+                    }
 
-					AddNote(
-						events,
-						EXPERT_GREEN + fret,
-						start,
-						end);
-				}
+                    AddNote(
+                        events,
+                        EXPERT_GREEN + fret,
+                        start,
+                        fretEndTicks[i, fret]);
+                }
 
-				if (note.Open)
-				{
-					AddNote(
-						events,
-						EXPERT_OPEN,
-						start,
-						end);
-				}
+                if (note.Open)
+                {
+                    AddNote(
+                        events,
+                        EXPERT_OPEN,
+                        start,
+                        fretEndTicks[i, 5]);
+                }
 
-				if (note.FretMask != 0)
-				{
-					int marker = note.IsHopo
-						? EXPERT_FORCE_HOPO
-						: EXPERT_FORCE_STRUM;
+                if (note.FretMask != 0)
+                {
+                    int marker = note.IsHopo
+                        ? EXPERT_FORCE_HOPO
+                        : EXPERT_FORCE_STRUM;
 
-					AddNote(
-						events,
-						marker,
-						start,
-						start + 1);
-				}
-			}
+                    AddNote(
+                        events,
+                        marker,
+                        start,
+                        start + 1);
+                }
+            }
 
-			AddPhraseMarkers(
-				events,
-				tempoMap,
-				starPowerPhrases,
-				STAR_POWER);
+            AddPhraseMarkers(
+                events,
+                tempoMap,
+                starPowerPhrases,
+                STAR_POWER);
 
-			AddPhraseMarkers(
-				events,
-				tempoMap,
-				tappingPhrases,
-				MidIOHelper.TAP_NOTE_CH);
+            AddPhraseMarkers(
+                events,
+                tempoMap,
+                tappingPhrases,
+                MidIOHelper.TAP_NOTE_CH);
 
-			return BuildTrack(events);
-		}
+            return BuildTrack(events);
+        }
 
-		private static void AddPhraseMarkers(
-			List<(long Tick, MidiEvent Event)> events,
-			GHTempoMap tempoMap,
-			int[][] phrases,
-			int marker)
-		{
-			foreach (var phrase in phrases)
-			{
-				if (phrase.Length != 2 &&
-					phrase.Length != 3)
-				{
-					throw new InvalidDataException(
-						"Invalid Guitar Hero phrase.");
-				}
+        private static void AddPhraseMarkers(
+            List<(long Tick, MidiEvent Event)> events,
+            GHTempoMap tempoMap,
+            int[][] phrases,
+            int marker)
+        {
+            foreach (var phrase in phrases)
+            {
+                if (phrase.Length != 2 &&
+                    phrase.Length != 3)
+                {
+                    throw new InvalidDataException(
+                        "Invalid Guitar Hero phrase.");
+                }
 
-				int time = phrase[0];
-				int duration = phrase[1];
+                int time = phrase[0];
+                int duration = phrase[1];
 
-				if (time < 0 || duration < 0)
-				{
-					throw new InvalidDataException(
-						"Invalid Guitar Hero phrase timing.");
-				}
+                if (time < 0 || duration < 0)
+                {
+                    throw new InvalidDataException(
+                        "Invalid Guitar Hero phrase timing.");
+                }
 
-				long start = tempoMap.MillisecondsToTicks(time);
+                long start = tempoMap.MillisecondsToTicks(time);
 
-				long end = tempoMap.MillisecondsToTicks(
-					checked(time + duration));
+                long end = tempoMap.MillisecondsToTicks(
+                    checked(time + duration));
 
-				end = Math.Max(start + 1, end);
+                end = Math.Max(start + 1, end);
 
-				AddNote(
-					events,
-					marker,
-					start,
-					end);
-			}
-		}
+                AddNote(
+                    events,
+                    marker,
+                    start,
+                    end);
+            }
+        }
 
         private static void AddNote(
             List<(long Tick, MidiEvent Event)> events,
@@ -262,6 +262,59 @@ namespace YARG.Core.IO.GuitarHero
             }
 
             return track;
+        }
+
+        private static long[,] CalculateFretEndTicks(
+            GHTempoMap tempoMap,
+            GHWTNote[] notes)
+        {
+            const int FRET_COUNT = 6;
+
+            var endTicks = new long[notes.Length, FRET_COUNT];
+            var nextStartTicks = new long[FRET_COUNT];
+
+            for (int fret = 0; fret < FRET_COUNT; fret++)
+            {
+                nextStartTicks[fret] = long.MaxValue;
+            }
+
+            // Traverse backwards to locate the next
+            // occurrence of each individual fret.
+            for (int i = notes.Length - 1; i >= 0; i--)
+            {
+                var note = notes[i];
+
+                long startTick =
+                    tempoMap.MillisecondsToTicks(note.Time);
+
+                long originalEndTick =
+                    tempoMap.MillisecondsToTicks(
+                        checked(note.Time + note.Duration));
+
+                originalEndTick = Math.Max(
+                    startTick + 1, originalEndTick);
+
+                for (int fret = 0; fret < FRET_COUNT; fret++)
+                {
+                    int mask = 1 << fret;
+
+                    if ((note.FretMask & mask) == 0)
+                    {
+                        continue;
+                    }
+
+                    long endTick = Math.Min(
+                        originalEndTick,
+                        nextStartTicks[fret]);
+
+                    endTicks[i, fret] = Math.Max(
+                        startTick + 1, endTick);
+
+                    nextStartTicks[fret] = startTick;
+                }
+            }
+
+            return endTicks;
         }
     }
 }
