@@ -95,17 +95,26 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
                 e.Name == songKey);
 
             if (qsEntry != null)
-            {
-                byte[] qsData = GHPakReader.ReadEntry(
-                    pakPath, qsEntry);
+			{
+				byte[] qsData = GHPakReader.ReadEntry(
+					pakPath, qsEntry);
 
-                TestContext.Out.WriteLine(
-                    $"QS size: {qsData.Length}");
+				var strings = GHQsReader.Read(qsData);
 
-                TestContext.Out.WriteLine(
-                    $"QS header: {BitConverter.ToString(
-                        qsData.Take(64).ToArray())}");
-            }
+				Assert.That(strings, Is.Not.Empty);
+
+				TestContext.Out.WriteLine(
+					$"QS size: {qsData.Length}");
+
+				TestContext.Out.WriteLine(
+					$"QS strings: {strings.Count}");
+
+				foreach (var item in strings.Take(20))
+				{
+					TestContext.Out.WriteLine(
+						$"0x{item.Key:X8}: {item.Value}");
+				}
+			}
         }
     }
 }
