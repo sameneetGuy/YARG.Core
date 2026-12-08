@@ -140,19 +140,43 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
                 reader.ReadIntegerArray(28));
         }
 
-        [Test]
-        public void ReadIntegerArray_RejectsWrongType()
-        {
-            byte[] data = CreateQb();
+		[Test]
+		public void ReadIntegerArray_RejectsWrongType()
+		{
+			byte[] data = CreateQb();
 
-            WriteUInt32(data, 28,
-                GHQbReader.TYPE_ARRAY_ARRAY);
+			WriteUInt32(data, 28,
+				GHQbReader.TYPE_ARRAY_ARRAY);
 
-            var reader = new GHQbReader(data);
+			var reader = new GHQbReader(data);
 
-            Assert.Throws<InvalidDataException>(() =>
-                reader.ReadIntegerArray(28));
-        }
+			Assert.That(
+				reader.ReadType(28),
+				Is.EqualTo(GHQbReader.TYPE_ARRAY_ARRAY));
+
+			Assert.Throws<InvalidDataException>(() =>
+				reader.ReadIntegerArray(28));
+		}
+		
+		[Test]
+		public void ReadIntegerArrayArray_RejectsWrongType()
+		{
+			byte[] data = CreateQb();
+
+			WriteUInt32(data, 28,
+				GHQbReader.TYPE_ARRAY_INTEGER);
+
+			WriteUInt32(data, 32, 0);
+
+			var reader = new GHQbReader(data);
+
+			Assert.That(
+				reader.ReadType(28),
+				Is.EqualTo(GHQbReader.TYPE_ARRAY_INTEGER));
+
+			Assert.Throws<InvalidDataException>(() =>
+				reader.ReadIntegerArrayArray(28));
+		}
 		
 		[Test]
 		public void ReadIntegerArrayArray_ReadsMultipleChildren()

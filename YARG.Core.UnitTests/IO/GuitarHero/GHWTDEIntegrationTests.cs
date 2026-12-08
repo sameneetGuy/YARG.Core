@@ -18,52 +18,27 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
             if (string.IsNullOrWhiteSpace(directory))
             {
-                Assert.Ignore(
-                    "GHWTDE test song directory not configured.");
+                Assert.Ignore("GHWTDE test song directory not configured.");
                 return;
             }
 
-            string iniPath = Path.Combine(
-                directory, "song.ini");
-
-            var metadata = GHWTDEIniReader.Read(iniPath);
+            var metadata = GHWTDEIniReader.Read(
+                Path.Combine(directory, "song.ini"));
 
             Assert.That(metadata, Is.Not.Null);
 
-            uint songKey = GHQbKey.Compute(
-                metadata!.Checksum);
-
-            TestContext.Out.WriteLine(
-                $"Title: {metadata.Title}");
-
-            TestContext.Out.WriteLine(
-                $"Artist: {metadata.Artist}");
-
-            TestContext.Out.WriteLine(
-                $"Checksum: 0x{songKey:X8}");
-
-            string contentPath = Path.Combine(
-                directory, "Content");
+            string checksum = metadata!.Checksum;
+            uint songKey = GHQbKey.Compute(checksum);
 
             string[] pakFiles = Directory.GetFiles(
-                contentPath, "*_song.pak.xen");
+                Path.Combine(directory, "Content"), "*_song.pak.xen");
 
             Assert.That(pakFiles.Length, Is.EqualTo(1));
 
             string pakPath = pakFiles[0];
-
             var entries = GHPakReader.ReadEntries(pakPath);
 
             Assert.That(entries, Is.Not.Empty);
-
-            TestContext.Out.WriteLine(
-                $"PAK entries: {entries.Count}");
-
-            foreach (var group in entries.GroupBy(e => e.Type))
-            {
-                TestContext.Out.WriteLine(
-                    $"Type 0x{group.Key:X8}: {group.Count()} entries");
-            }
 
             var chartEntries = entries.Where(e =>
                 e.Type == GHPakReader.TYPE_QB &&
@@ -72,652 +47,471 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
             Assert.That(chartEntries.Length, Is.EqualTo(1));
 
             var chartEntry = chartEntries[0];
+            byte[] chartData = GHPakReader.ReadEntry(pakPath, chartEntry);
 
-            byte[] chartData = GHPakReader.ReadEntry(
-                pakPath, chartEntry);
+            Assert.That(chartData.Length, Is.EqualTo(chartEntry.Size));
+            Assert.That(chartData.Length, Is.GreaterThanOrEqualTo(GHQbReader.HEADER_SIZE));
 
-            Assert.That(chartData.Length,
-                Is.EqualTo(chartEntry.Size));
+            var qb = new GHQbReader(chartData);
+            var sectionIndex = qb.BuildSectionIndex();
 
-            Assert.That(chartData.Length,
-                Is.GreaterThanOrEqualTo(28));
+            Assert.That(sectionIndex.Count, Is.GreaterThan(0));
 
-            TestContext.Out.WriteLine(
-                $"Chart offset: {chartEntry.Offset}");
+            // Preserve the file-key consistency check from the structural diagnostic.
+            uint expectedFileKey = qb.ReadUInt32(GHQbReader.HEADER_SIZE + 8);
 
-            TestContext.Out.WriteLine(
-                $"Chart size: {chartData.Length}");
+            foreach (int dataOffset in sectionIndex.Values)
+            {
+                Assert.That(qb.ReadUInt32(dataOffset - 12),
+                    Is.EqualTo(expectedFileKey));
+            }
 
-            TestContext.Out.WriteLine(
-                $"Chart header: {BitConverter.ToString(
-                    chartData.Take(64).ToArray())}");
-			
-			var qb = new GHQbReader(chartData);
+            int[] fretbars = qb.ReadIntegerArray(
+                sectionIndex[GHQbKey.Compute($"{checksum}_fretbars")]);
 
-			TestContext.Out.WriteLine(
-				$"QB declared size: {qb.DeclaredSize}");
+            var tempoMap = new GHTempoMap(fretbars);
 
-			string checksum = metadata.Checksum;
+            for (int i = 0; i < Math.Min(12, fretbars.Length - 1); i++)
+            {
+                long tick = tempoMap.MillisecondsToTicks(fretbars[i]);
+                double restoredTime = tempoMap.TicksToMilliseconds(tick);
 
-			string[] candidateSections =
-			{
-				$"{checksum}_fretbars",
-				$"{checksum}_timesig",
-				$"{checksum}_song_easy",
-				$"{checksum}_song_medium",
-				$"{checksum}_song_hard",
-				$"{checksum}_song_expert",
-				$"{checksum}_song_rhythm_expert",
-				$"{checksum}_song_drum_expert",
-				$"{checksum}_vocals",
-				$"{checksum}_expert_star",
-				$"{checksum}_expert_tapping",
-				$"{checksum}_markers"
-			};
+                Assert.That(restoredTime,
+                    Is.EqualTo(fretbars[i]).Within(0.001));
+            }
 
-			foreach (string section in candidateSections)
-			{
-				uint key = GHQbKey.Compute(section);
+            int[] noteValues = qb.ReadIntegerArray(
+                sectionIndex[GHQbKey.Compute($"{checksum}_song_expert")]);
 
-				for (int offset = GHQbReader.HEADER_SIZE;
-					 offset <= qb.Length - 20;
-					 offset += 4)
-				{
-					if (qb.ReadUInt32(offset) !=
-						GHQbReader.TYPE_SECTION_ARRAY)
-					{
-						continue;
-					}
+            var notes = GHWTNoteReader.Read(noteValues);
+            Assert.That(notes, Is.Not.Empty);
 
-					if (qb.ReadUInt32(offset + 4) != key)
-					{
-						continue;
-					}
+            TestContext.Out.WriteLine($"Song: {metadata.Title} - {metadata.Artist}");
+            TestContext.Out.WriteLine($"PAK entries: {entries.Count}");
+            TestContext.Out.WriteLine($"QB size: {qb.DeclaredSize}");
+            TestContext.Out.WriteLine($"Indexed QB sections: {sectionIndex.Count}");
+            TestContext.Out.WriteLine($"Fretbars: {fretbars.Length}");
+            TestContext.Out.WriteLine($"Expert note events: {notes.Length}");
 
-					uint pointer = qb.ReadUInt32(offset + 12);
-
-					if (pointer > (uint)(qb.Length - 8))
-					{
-						continue;
-					}
-
-					uint arrayType = qb.ReadType((int)pointer);
-
-					uint count = qb.ReadUInt32((int)pointer + 4);
-
-					TestContext.Out.WriteLine(
-						$"{section} | " +
-						$"Key=0x{key:X8} | " +
-						$"Section=0x{offset:X} | " +
-						$"Data=0x{pointer:X} | " +
-						$"Type=0x{arrayType:X8} | " +
-						$"Count={count}");
-
-					
-					if (arrayType == GHQbReader.TYPE_ARRAY_INTEGER)
-					{
-						int[] values = qb.ReadIntegerArray((int)pointer);
-
-						TestContext.Out.WriteLine(
-							$"First values: {string.Join(", ", values.Take(12))}");
-
-						if (section == $"{checksum}_fretbars")
-						{
-							var tempoMap = new GHTempoMap(values);
-
-							TestContext.Out.WriteLine(
-								$"Tempo map resolution: {tempoMap.Resolution}");
-
-							TestContext.Out.WriteLine(
-								$"Fretbar count: {tempoMap.FretbarCount}");
-
-							TestContext.Out.WriteLine(
-								$"Last fretbar: {values[values.Length - 1]}ms");
-
-							for (int i = 0; i < Math.Min(12, values.Length - 1); i++)
-							{
-								long tick = tempoMap.MillisecondsToTicks(values[i]);
-
-								double restoredTime =
-									tempoMap.TicksToMilliseconds(tick);
-
-								Assert.That(restoredTime,
-									Is.EqualTo(values[i]).Within(0.001));
-
-								TestContext.Out.WriteLine(
-									$"Beat={i} | " +
-									$"Time={values[i]}ms | " +
-									$"Tick={tick} | " +
-									$"BPM={tempoMap.GetBpm(i):F3} | " +
-									$"Tempo={tempoMap.GetTempoMicroseconds(i)}");
-							}
-						}
-						
-						// Decode Expert guitar notes
-						if (section == $"{checksum}_song_expert")
-						{
-							var notes = GHWTNoteReader.Read(values);
-
-							Assert.That(notes, Is.Not.Empty);
-
-							TestContext.Out.WriteLine(
-								$"Expert note events: {notes.Length}");
-
-							TestContext.Out.WriteLine(
-								$"HOPO events: {notes.Count(n => n.IsHopo)}");
-
-							TestContext.Out.WriteLine(
-								$"Open note events: {notes.Count(n => n.Open)}");
-
-							foreach (var note in notes.Take(12))
-							{
-								TestContext.Out.WriteLine(
-									$"Time={note.Time}ms | " +
-									$"Duration={note.Duration}ms | " +
-									$"Frets={Convert.ToString(note.FretMask, 2).PadLeft(6, '0')} | " +
-									$"HOPO={note.IsHopo} | " +
-									$"Flags=0x{note.AdditionalFlags:X}");
-							}
-						}
-					}
-					else if (arrayType == GHQbReader.TYPE_ARRAY_ARRAY)
-					{
-						int[][] arrays = qb.ReadIntegerArrayArray(
-							(int)pointer);
-
-						TestContext.Out.WriteLine(
-							$"Nested arrays: {arrays.Length}");
-
-						for (int i = 0; i < arrays.Length; i++)
-						{
-							TestContext.Out.WriteLine(
-								$"  [{i:D2}] " +
-								string.Join(", ", arrays[i]));
-						}
-					}
-				}
-			}
-			
             var qsEntry = entries.FirstOrDefault(e =>
                 e.Type == GHPakReader.TYPE_QS &&
                 e.Name == songKey);
 
             if (qsEntry != null)
-			{
-				byte[] qsData = GHPakReader.ReadEntry(
-					pakPath, qsEntry);
+            {
+                byte[] qsData = GHPakReader.ReadEntry(pakPath, qsEntry);
+                var strings = GHQsReader.Read(qsData);
 
-				var strings = GHQsReader.Read(qsData);
+                Assert.That(strings, Is.Not.Empty);
 
-				Assert.That(strings, Is.Not.Empty);
-
-				TestContext.Out.WriteLine(
-					$"QS size: {qsData.Length}");
-
-				TestContext.Out.WriteLine(
-					$"QS strings: {strings.Count}");
-
-				foreach (var item in strings.Take(20))
-				{
-					TestContext.Out.WriteLine(
-						$"0x{item.Key:X8}: {item.Value}");
-				}
-			}
+                TestContext.Out.WriteLine($"QS strings: {strings.Count}");
+            }
         }
-		
-		[Test]
-		public void ConvertRealWTDEPackageToSongChart()
-		{
-			string? directory = Environment.GetEnvironmentVariable(
-				"YARG_TEST_GHWTDE_SONG");
 
-			if (string.IsNullOrWhiteSpace(directory))
-			{
-				Assert.Ignore(
-					"GHWTDE test song directory not configured.");
-				return;
-			}
+        [Test]
+        public void ConvertRealWTDEPackageToSongChart()
+        {
+            string? directory = Environment.GetEnvironmentVariable(
+                "YARG_TEST_GHWTDE_SONG");
 
-			var metadata = GHWTDEIniReader.Read(
-				Path.Combine(directory, "song.ini"));
+            if (string.IsNullOrWhiteSpace(directory))
+            {
+                Assert.Ignore(
+                    "GHWTDE test song directory not configured.");
+                return;
+            }
 
-			Assert.That(metadata, Is.Not.Null);
+            var metadata = GHWTDEIniReader.Read(
+                Path.Combine(directory, "song.ini"));
 
-			string checksum = metadata!.Checksum;
+            Assert.That(metadata, Is.Not.Null);
 
-			string pakPath = Directory.GetFiles(
-				Path.Combine(directory, "Content"),
-				"*_song.pak.xen").Single();
+            string checksum = metadata!.Checksum;
 
-			var entries = GHPakReader.ReadEntries(pakPath);
+            string pakPath = Directory.GetFiles(
+                Path.Combine(directory, "Content"),
+                "*_song.pak.xen").Single();
 
-			uint songKey = GHQbKey.Compute(checksum);
+            var entries = GHPakReader.ReadEntries(pakPath);
 
-			var chartEntry = entries.Single(e =>
-				e.Type == GHPakReader.TYPE_QB &&
-				e.Name == songKey);
+            uint songKey = GHQbKey.Compute(checksum);
 
-			byte[] chartData = GHPakReader.ReadEntry(
-				pakPath, chartEntry);
+            var chartEntry = entries.Single(e =>
+                e.Type == GHPakReader.TYPE_QB &&
+                e.Name == songKey);
 
-			var qb = new GHQbReader(chartData);
+            byte[] chartData = GHPakReader.ReadEntry(
+                pakPath, chartEntry);
 
-			int fretbarOffset = FindArraySection(
-				qb, $"{checksum}_fretbars");
+            var qb = new GHQbReader(chartData);
+            var sectionIndex = qb.BuildSectionIndex();
 
-			int noteOffset = FindArraySection(
-				qb, $"{checksum}_song_expert");
+            TestContext.Out.WriteLine(
+                $"Indexed QB sections: {sectionIndex.Count}");
 
-			int timeSignatureOffset = FindArraySection(
-				qb, $"{checksum}_timesig");
+            Assert.That(sectionIndex.Count, Is.Not.Zero);
 
-			int[] fretbars = qb.ReadIntegerArray(
-				fretbarOffset);
+            int fretbarOffset = sectionIndex[
+                GHQbKey.Compute($"{checksum}_fretbars")];
 
-			int[] noteValues = qb.ReadIntegerArray(
-				noteOffset);
+            int noteOffset = sectionIndex[
+                GHQbKey.Compute($"{checksum}_song_expert")];
 
-			int[][] timeSignatures = qb.ReadIntegerArrayArray(
-				timeSignatureOffset);
+            int timeSignatureOffset = sectionIndex[
+                GHQbKey.Compute($"{checksum}_timesig")];
 
-			int starPowerOffset = FindArraySection(
-				qb, $"{checksum}_expert_star");
+            int[] fretbars = qb.ReadIntegerArray(
+                fretbarOffset);
 
-			int tappingOffset = FindArraySection(
-				qb, $"{checksum}_expert_tapping");
+            int[] noteValues = qb.ReadIntegerArray(
+                noteOffset);
 
-			int[][] starPowerPhrases = qb.ReadIntegerArrayArray(
-				starPowerOffset);
+            int[][] timeSignatures = qb.ReadIntegerArrayArray(
+                timeSignatureOffset);
 
-			int[][] tappingPhrases = qb.ReadIntegerArrayArray(
-				tappingOffset);
+            int starPowerOffset = sectionIndex[
+                GHQbKey.Compute($"{checksum}_expert_star")];
 
-			var tempoMap = new GHTempoMap(fretbars);
+            int tappingOffset = sectionIndex[
+                GHQbKey.Compute($"{checksum}_expert_tapping")];
 
-			var notes = GHWTNoteReader.Read(noteValues);
+            int[][] starPowerPhrases = qb.ReadIntegerArrayArray(
+                starPowerOffset);
 
-			Assert.That(notes, Is.Not.Empty);
+            int[][] tappingPhrases = qb.ReadIntegerArrayArray(
+                tappingOffset);
 
-			var midi = GHWTMidiConverter.Convert(
-				tempoMap,
-				notes,
-				timeSignatures,
-				starPowerPhrases,
-				tappingPhrases);
+            var tempoMap = new GHTempoMap(fretbars);
 
-			var midiNotes = midi.GetNotes()
-				.Where(n =>
-					(int)n.NoteNumber >= 95 &&
-					(int)n.NoteNumber <= 100)
-				.ToArray();
+            var notes = GHWTNoteReader.Read(noteValues);
 
-			Assert.That(midiNotes, Is.Not.Empty);
+            Assert.That(notes, Is.Not.Empty);
 
-			int expectedMidiNotes = 0;
+            var midi = GHWTMidiConverter.Convert(
+                tempoMap,
+                notes,
+                timeSignatures,
+                starPowerPhrases,
+                tappingPhrases);
 
-			foreach (var note in notes)
-			{
-				for (int fret = 0; fret < 6; fret++)
-				{
-					if ((note.FretMask & (1 << fret)) != 0)
-					{
-						expectedMidiNotes++;
-					}
-				}
-			}
+            var midiNotes = midi.GetNotes()
+                .Where(n =>
+                    (int)n.NoteNumber >= 95 &&
+                    (int)n.NoteNumber <= 100)
+                .ToArray();
 
-			TestContext.Out.WriteLine(
-				$"Song: {metadata.Title}");
+            Assert.That(midiNotes, Is.Not.Empty);
 
-			TestContext.Out.WriteLine(
-				$"GH note events: {notes.Length}");
+            int expectedMidiNotes = 0;
 
-			TestContext.Out.WriteLine(
-				$"Expected MIDI notes: {expectedMidiNotes}");
+            foreach (var note in notes)
+            {
+                for (int fret = 0; fret < 6; fret++)
+                {
+                    if ((note.FretMask & (1 << fret)) != 0)
+                    {
+                        expectedMidiNotes++;
+                    }
+                }
+            }
 
-			TestContext.Out.WriteLine(
-				$"Actual MIDI notes: {midiNotes.Length}");
+            TestContext.Out.WriteLine(
+                $"Song: {metadata.Title}");
 
-			Assert.That(midiNotes.Length,
-				Is.EqualTo(expectedMidiNotes));
-			
-			var parseSettings = ParseSettings.Default_Midi;
+            TestContext.Out.WriteLine(
+                $"GH note events: {notes.Length}");
 
-			var songChart = SongChart.FromMidi(
-				in parseSettings, midi);
+            TestContext.Out.WriteLine(
+                $"Expected MIDI notes: {expectedMidiNotes}");
 
-			Assert.That(songChart, Is.Not.Null);
+            TestContext.Out.WriteLine(
+                $"Actual MIDI notes: {midiNotes.Length}");
 
-			var difficulty = songChart.FiveFretGuitar
-				.GetDifficulty(YARG.Core.Difficulty.Expert);
-
-			var chartNotes = difficulty.Notes;
+            Assert.That(midiNotes.Length,
+                Is.EqualTo(expectedMidiNotes));
 
-			Assert.That(chartNotes, Is.Not.Empty);
+            var parseSettings = ParseSettings.Default_Midi;
 
-			int individualNoteCount = 0;
+            var songChart = SongChart.FromMidi(
+                in parseSettings, midi);
 
-			foreach (var note in chartNotes)
-			{
-				foreach (var individualNote in note.AllNotes)
-				{
-					individualNoteCount++;
-				}
-			}
+            Assert.That(songChart, Is.Not.Null);
 
-			TestContext.Out.WriteLine(
-				"SongChart successfully created from GHWTDE package.");
+            var difficulty = songChart.FiveFretGuitar
+                .GetDifficulty(YARG.Core.Difficulty.Expert);
 
-			TestContext.Out.WriteLine(
-				$"SongChart note events: {chartNotes.Count}");
+            var chartNotes = difficulty.Notes;
 
-			TestContext.Out.WriteLine(
-				$"SongChart individual notes: {individualNoteCount}");
+            Assert.That(chartNotes, Is.Not.Empty);
 
-			TestContext.Out.WriteLine(
-				$"Expected GH events: {notes.Length}");
+            int individualNoteCount = 0;
 
-			TestContext.Out.WriteLine(
-				$"Expected individual notes: {expectedMidiNotes}");
+            foreach (var note in chartNotes)
+            {
+                foreach (var individualNote in note.AllNotes)
+                {
+                    individualNoteCount++;
+                }
+            }
 
-			TestContext.Out.WriteLine(
-				$"First note time: {chartNotes[0].Time:F6}s");
+            TestContext.Out.WriteLine(
+                "SongChart successfully created from GHWTDE package.");
 
-			TestContext.Out.WriteLine(
-				$"First note tick: {chartNotes[0].Tick}");
+            TestContext.Out.WriteLine(
+                $"SongChart note events: {chartNotes.Count}");
 
-			Assert.That(
-				chartNotes.Count,
-				Is.EqualTo(notes.Length),
-				"SongChart event count differs from GH chart.");
+            TestContext.Out.WriteLine(
+                $"SongChart individual notes: {individualNoteCount}");
 
-			Assert.That(
-				individualNoteCount,
-				Is.EqualTo(expectedMidiNotes),
-				"SongChart individual note count differs from MIDI.");
+            TestContext.Out.WriteLine(
+                $"Expected GH events: {notes.Length}");
 
-			Assert.That(
-				chartNotes[0].Time,
-				Is.EqualTo(notes[0].Time / 1000.0).Within(0.002));
+            TestContext.Out.WriteLine(
+                $"Expected individual notes: {expectedMidiNotes}");
 
-			Assert.That(
-				chartNotes[0].Tick,
-				Is.EqualTo(tempoMap.MillisecondsToTicks(notes[0].Time)));
-			
-			
-			int fretMaskMismatches = 0;
-			int noteTypeMismatches = 0;
+            TestContext.Out.WriteLine(
+                $"First note time: {chartNotes[0].Time:F6}s");
 
-			for (int i = 0; i < notes.Length; i++)
-			{
-				var ghNote = notes[i];
-				var yargNote = chartNotes[i];
+            TestContext.Out.WriteLine(
+                $"First note tick: {chartNotes[0].Tick}");
 
-				// GH uses bit 5 for open notes.
-				// YARG uses bit 6 for open notes.
-				int expectedMask = ghNote.FretMask & 0x1F;
-
-				if (ghNote.Open)
-				{
-					expectedMask |= 0x40;
-				}
-
-				if (yargNote.NoteMask != expectedMask)
-				{
-					fretMaskMismatches++;
-				}
-
-				bool isTap = tappingPhrases.Any(phrase =>
-					ghNote.Time >= phrase[0] &&
-					ghNote.Time < (long)phrase[0] + phrase[1]);
+            Assert.That(
+                chartNotes.Count,
+                Is.EqualTo(notes.Length),
+                "SongChart event count differs from GH chart.");
 
-				var expectedType = isTap
-					? GuitarNoteType.Tap
-					: ghNote.IsHopo
-						? GuitarNoteType.Hopo
-						: GuitarNoteType.Strum;
+            Assert.That(
+                individualNoteCount,
+                Is.EqualTo(expectedMidiNotes),
+                "SongChart individual note count differs from MIDI.");
 
-				if (yargNote.Type != expectedType)
-				{
-					noteTypeMismatches++;
+            Assert.That(
+                chartNotes[0].Time,
+                Is.EqualTo(notes[0].Time / 1000.0).Within(0.002));
 
-					if (noteTypeMismatches <= 10)
-					{
-						TestContext.Out.WriteLine(
-							$"Type mismatch at {ghNote.Time}ms | " +
-							$"Expected={expectedType} | " +
-							$"Actual={yargNote.Type}");
-					}
-				}
-			}
+            Assert.That(
+                chartNotes[0].Tick,
+                Is.EqualTo(tempoMap.MillisecondsToTicks(notes[0].Time)));
 
-			TestContext.Out.WriteLine(
-				$"GH HOPO events: {notes.Count(n => n.IsHopo)}");
 
-			TestContext.Out.WriteLine(
-				$"YARG HOPO events: {chartNotes.Count(n => n.IsHopo)}");
+            int fretMaskMismatches = 0;
+            int noteTypeMismatches = 0;
 
-			TestContext.Out.WriteLine(
-				$"YARG strum events: {chartNotes.Count(n => n.IsStrum)}");
+            for (int i = 0; i < notes.Length; i++)
+            {
+                var ghNote = notes[i];
+                var yargNote = chartNotes[i];
 
-			TestContext.Out.WriteLine(
-				$"YARG extended sustains: " +
-				$"{chartNotes.Count(n => n.IsExtendedSustain)}");
+                // GH uses bit 5 for open notes.
+                // YARG uses bit 6 for open notes.
+                int expectedMask = ghNote.FretMask & 0x1F;
 
-			TestContext.Out.WriteLine(
-				$"Fret mask mismatches: {fretMaskMismatches}");
+                if (ghNote.Open)
+                {
+                    expectedMask |= 0x40;
+                }
 
-			TestContext.Out.WriteLine(
-				$"Note type mismatches: {noteTypeMismatches}");
+                if (yargNote.NoteMask != expectedMask)
+                {
+                    fretMaskMismatches++;
+                }
 
-			Assert.That(
-				fretMaskMismatches,
-				Is.Zero,
-				"GH and YARG fret masks differ.");
+                bool isTap = tappingPhrases.Any(phrase =>
+                    ghNote.Time >= phrase[0] &&
+                    ghNote.Time < (long)phrase[0] + phrase[1]);
 
-			Assert.That(
-				noteTypeMismatches,
-				Is.Zero,
-				"GH and YARG note types differ.");
+                var expectedType = isTap
+                    ? GuitarNoteType.Tap
+                    : ghNote.IsHopo
+                        ? GuitarNoteType.Hopo
+                        : GuitarNoteType.Strum;
 
-			int expectedTapCount = 0;
-			int expectedStarPowerNoteCount = 0;
-			int starPowerMismatches = 0;
+                if (yargNote.Type != expectedType)
+                {
+                    noteTypeMismatches++;
 
-			for (int i = 0; i < notes.Length; i++)
-			{
-				var ghNote = notes[i];
-				var yargNote = chartNotes[i];
+                    if (noteTypeMismatches <= 10)
+                    {
+                        TestContext.Out.WriteLine(
+                            $"Type mismatch at {ghNote.Time}ms | " +
+                            $"Expected={expectedType} | " +
+                            $"Actual={yargNote.Type}");
+                    }
+                }
+            }
 
-				bool expectedTap = tappingPhrases.Any(phrase =>
-					ghNote.Time >= phrase[0] &&
-					ghNote.Time < (long)phrase[0] + phrase[1]);
+            TestContext.Out.WriteLine(
+                $"GH HOPO events: {notes.Count(n => n.IsHopo)}");
 
-				bool expectedStarPower = starPowerPhrases.Any(phrase =>
-					ghNote.Time >= phrase[0] &&
-					ghNote.Time < (long)phrase[0] + phrase[1]);
+            TestContext.Out.WriteLine(
+                $"YARG HOPO events: {chartNotes.Count(n => n.IsHopo)}");
 
-				if (expectedTap)
-				{
-					expectedTapCount++;
-				}
+            TestContext.Out.WriteLine(
+                $"YARG strum events: {chartNotes.Count(n => n.IsStrum)}");
 
-				if (expectedStarPower)
-				{
-					expectedStarPowerNoteCount++;
-				}
+            TestContext.Out.WriteLine(
+                $"YARG extended sustains: " +
+                $"{chartNotes.Count(n => n.IsExtendedSustain)}");
 
-				if (yargNote.IsStarPower != expectedStarPower)
-				{
-					starPowerMismatches++;
+            TestContext.Out.WriteLine(
+                $"Fret mask mismatches: {fretMaskMismatches}");
 
-					if (starPowerMismatches <= 10)
-					{
-						TestContext.Out.WriteLine(
-							$"Star Power mismatch at {ghNote.Time}ms");
-					}
-				}
-			}
+            TestContext.Out.WriteLine(
+                $"Note type mismatches: {noteTypeMismatches}");
 
-			int actualTapCount = chartNotes.Count(n => n.IsTap);
+            Assert.That(
+                fretMaskMismatches,
+                Is.Zero,
+                "GH and YARG fret masks differ.");
 
-			int actualStarPowerNoteCount =
-				chartNotes.Count(n => n.IsStarPower);
+            Assert.That(
+                noteTypeMismatches,
+                Is.Zero,
+                "GH and YARG note types differ.");
 
-			int actualStarPowerPhraseCount =
-				chartNotes.Count(n => n.IsStarPowerStart);
+            int expectedTapCount = 0;
+            int expectedStarPowerNoteCount = 0;
+            int starPowerMismatches = 0;
 
-			int actualStarPowerEndCount =
-				chartNotes.Count(n => n.IsStarPowerEnd);
+            for (int i = 0; i < notes.Length; i++)
+            {
+                var ghNote = notes[i];
+                var yargNote = chartNotes[i];
 
-			TestContext.Out.WriteLine(
-				$"GH tapping phrases: {tappingPhrases.Length}");
+                bool expectedTap = tappingPhrases.Any(phrase =>
+                    ghNote.Time >= phrase[0] &&
+                    ghNote.Time < (long)phrase[0] + phrase[1]);
 
-			TestContext.Out.WriteLine(
-				$"Expected tap events: {expectedTapCount}");
+                bool expectedStarPower = starPowerPhrases.Any(phrase =>
+                    ghNote.Time >= phrase[0] &&
+                    ghNote.Time < (long)phrase[0] + phrase[1]);
 
-			TestContext.Out.WriteLine(
-				$"YARG tap events: {actualTapCount}");
+                if (expectedTap)
+                {
+                    expectedTapCount++;
+                }
 
-			TestContext.Out.WriteLine(
-				$"GH Star Power phrases: {starPowerPhrases.Length}");
-
-			TestContext.Out.WriteLine(
-				$"YARG Star Power starts: {actualStarPowerPhraseCount}");
+                if (expectedStarPower)
+                {
+                    expectedStarPowerNoteCount++;
+                }
 
-			TestContext.Out.WriteLine(
-				$"YARG Star Power ends: {actualStarPowerEndCount}");
+                if (yargNote.IsStarPower != expectedStarPower)
+                {
+                    starPowerMismatches++;
 
-			TestContext.Out.WriteLine(
-				$"Expected Star Power events: {expectedStarPowerNoteCount}");
+                    if (starPowerMismatches <= 10)
+                    {
+                        TestContext.Out.WriteLine(
+                            $"Star Power mismatch at {ghNote.Time}ms");
+                    }
+                }
+            }
 
-			TestContext.Out.WriteLine(
-				$"YARG Star Power events: {actualStarPowerNoteCount}");
-
-			TestContext.Out.WriteLine(
-				$"Star Power mismatches: {starPowerMismatches}");
+            int actualTapCount = chartNotes.Count(n => n.IsTap);
 
-			Assert.That(
-				actualTapCount,
-				Is.EqualTo(expectedTapCount));
+            int actualStarPowerNoteCount =
+                chartNotes.Count(n => n.IsStarPower);
 
-			Assert.That(
-				actualStarPowerPhraseCount,
-				Is.EqualTo(starPowerPhrases.Length));
+            int actualStarPowerPhraseCount =
+                chartNotes.Count(n => n.IsStarPowerStart);
 
-			Assert.That(
-				actualStarPowerEndCount,
-				Is.EqualTo(starPowerPhrases.Length));
+            int actualStarPowerEndCount =
+                chartNotes.Count(n => n.IsStarPowerEnd);
 
-			Assert.That(
-				actualStarPowerNoteCount,
-				Is.EqualTo(expectedStarPowerNoteCount));
+            TestContext.Out.WriteLine(
+                $"GH tapping phrases: {tappingPhrases.Length}");
 
-			Assert.That(
-				starPowerMismatches,
-				Is.Zero);
-
-			double maximumTimingError = 0;
-			double totalTimingError = 0;
-
-			for (int i = 0; i < notes.Length; i++)
-			{
-				double expectedTime = notes[i].Time / 1000.0;
-				double actualTime = chartNotes[i].Time;
-
-				double error = Math.Abs(
-					expectedTime - actualTime);
-
-				maximumTimingError = Math.Max(
-					maximumTimingError, error);
-
-				totalTimingError += error;
-			}
-
-			double averageTimingError =
-				totalTimingError / notes.Length;
-
-			TestContext.Out.WriteLine(
-				$"Maximum timing error: {maximumTimingError * 1000:F6}ms");
-
-			TestContext.Out.WriteLine(
-				$"Average timing error: {averageTimingError * 1000:F6}ms");
-
-			Assert.That(
-				maximumTimingError,
-				Is.LessThanOrEqualTo(0.002),
-				"SongChart timing error exceeds 2ms.");
-
-			foreach (var note in chartNotes.Take(12))
-			{
-				int count = 0;
-
-				foreach (var individualNote in note.AllNotes)
-				{
-					count++;
-				}
-
-				TestContext.Out.WriteLine(
-					$"Tick={note.Tick} | " +
-					$"Time={note.Time:F6}s | " +
-					$"Length={note.TimeLength:F6}s | " +
-					$"Individual notes={count}");
-			}
-		}
-		
-		private static int FindArraySection(
-			GHQbReader qb, string sectionName)
-		{
-			uint key = GHQbKey.Compute(sectionName);
-
-			int result = -1;
-
-			for (int offset = GHQbReader.HEADER_SIZE;
-				 offset <= qb.Length - 20;
-				 offset += 4)
-			{
-				if (qb.ReadUInt32(offset) !=
-					GHQbReader.TYPE_SECTION_ARRAY)
-				{
-					continue;
-				}
-
-				if (qb.ReadUInt32(offset + 4) != key)
-				{
-					continue;
-				}
-
-				uint pointer = qb.ReadUInt32(offset + 12);
-
-				if (pointer > (uint)(qb.Length - 8))
-				{
-					continue;
-				}
-
-				uint type = qb.ReadType((int)pointer);
-
-				if (type != GHQbReader.TYPE_ARRAY_INTEGER &&
-					type != GHQbReader.TYPE_ARRAY_ARRAY)
-				{
-					continue;
-				}
-
-				if (result != -1)
-				{
-					throw new InvalidDataException(
-						$"Duplicate QB section: {sectionName}");
-				}
-
-				result = (int)pointer;
-			}
-
-			if (result == -1)
-			{
-				throw new InvalidDataException(
-					$"QB section not found: {sectionName}");
-			}
-
-			return result;
-		}
+            TestContext.Out.WriteLine(
+                $"Expected tap events: {expectedTapCount}");
+
+            TestContext.Out.WriteLine(
+                $"YARG tap events: {actualTapCount}");
+
+            TestContext.Out.WriteLine(
+                $"GH Star Power phrases: {starPowerPhrases.Length}");
+
+            TestContext.Out.WriteLine(
+                $"YARG Star Power starts: {actualStarPowerPhraseCount}");
+
+            TestContext.Out.WriteLine(
+                $"YARG Star Power ends: {actualStarPowerEndCount}");
+
+            TestContext.Out.WriteLine(
+                $"Expected Star Power events: {expectedStarPowerNoteCount}");
+
+            TestContext.Out.WriteLine(
+                $"YARG Star Power events: {actualStarPowerNoteCount}");
+
+            TestContext.Out.WriteLine(
+                $"Star Power mismatches: {starPowerMismatches}");
+
+            Assert.That(
+                actualTapCount,
+                Is.EqualTo(expectedTapCount));
+
+            Assert.That(
+                actualStarPowerPhraseCount,
+                Is.EqualTo(starPowerPhrases.Length));
+
+            Assert.That(
+                actualStarPowerEndCount,
+                Is.EqualTo(starPowerPhrases.Length));
+
+            Assert.That(
+                actualStarPowerNoteCount,
+                Is.EqualTo(expectedStarPowerNoteCount));
+
+            Assert.That(
+                starPowerMismatches,
+                Is.Zero);
+
+            double maximumTimingError = 0;
+            double totalTimingError = 0;
+
+            for (int i = 0; i < notes.Length; i++)
+            {
+                double expectedTime = notes[i].Time / 1000.0;
+                double actualTime = chartNotes[i].Time;
+
+                double error = Math.Abs(
+                    expectedTime - actualTime);
+
+                maximumTimingError = Math.Max(
+                    maximumTimingError, error);
+
+                totalTimingError += error;
+            }
+
+            double averageTimingError =
+                totalTimingError / notes.Length;
+
+            TestContext.Out.WriteLine(
+                $"Maximum timing error: {maximumTimingError * 1000:F6}ms");
+
+            TestContext.Out.WriteLine(
+                $"Average timing error: {averageTimingError * 1000:F6}ms");
+
+            Assert.That(
+                maximumTimingError,
+                Is.LessThanOrEqualTo(0.002),
+                "SongChart timing error exceeds 2ms.");
+
+            foreach (var note in chartNotes.Take(12))
+            {
+                int count = 0;
+
+                foreach (var individualNote in note.AllNotes)
+                {
+                    count++;
+                }
+
+                TestContext.Out.WriteLine(
+                    $"Tick={note.Tick} | " +
+                    $"Time={note.Time:F6}s | " +
+                    $"Length={note.TimeLength:F6}s | " +
+                    $"Individual notes={count}");
+            }
+        }
     }
 }
