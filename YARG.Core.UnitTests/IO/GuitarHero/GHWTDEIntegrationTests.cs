@@ -362,7 +362,7 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
 			Assert.That(midiNotes.Length,
 				Is.EqualTo(expectedMidiNotes));
-
+			
 			var parseSettings = ParseSettings.Default_Midi;
 
 			var songChart = SongChart.FromMidi(
@@ -370,8 +370,108 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 
 			Assert.That(songChart, Is.Not.Null);
 
+			var difficulty = songChart.FiveFretGuitar
+				.GetDifficulty(YARG.Core.Difficulty.Expert);
+
+			var chartNotes = difficulty.Notes;
+
+			Assert.That(chartNotes, Is.Not.Empty);
+
+			int individualNoteCount = 0;
+
+			foreach (var note in chartNotes)
+			{
+				foreach (var individualNote in note.AllNotes)
+				{
+					individualNoteCount++;
+				}
+			}
+
 			TestContext.Out.WriteLine(
 				"SongChart successfully created from GHWTDE package.");
+
+			TestContext.Out.WriteLine(
+				$"SongChart note events: {chartNotes.Count}");
+
+			TestContext.Out.WriteLine(
+				$"SongChart individual notes: {individualNoteCount}");
+
+			TestContext.Out.WriteLine(
+				$"Expected GH events: {notes.Length}");
+
+			TestContext.Out.WriteLine(
+				$"Expected individual notes: {expectedMidiNotes}");
+
+			TestContext.Out.WriteLine(
+				$"First note time: {chartNotes[0].Time:F6}s");
+
+			TestContext.Out.WriteLine(
+				$"First note tick: {chartNotes[0].Tick}");
+
+			Assert.That(
+				chartNotes.Count,
+				Is.EqualTo(notes.Length),
+				"SongChart event count differs from GH chart.");
+
+			Assert.That(
+				individualNoteCount,
+				Is.EqualTo(expectedMidiNotes),
+				"SongChart individual note count differs from MIDI.");
+
+			Assert.That(
+				chartNotes[0].Time,
+				Is.EqualTo(notes[0].Time / 1000.0).Within(0.002));
+
+			Assert.That(
+				chartNotes[0].Tick,
+				Is.EqualTo(tempoMap.MillisecondsToTicks(notes[0].Time)));
+						
+			double maximumTimingError = 0;
+			double totalTimingError = 0;
+
+			for (int i = 0; i < notes.Length; i++)
+			{
+				double expectedTime = notes[i].Time / 1000.0;
+				double actualTime = chartNotes[i].Time;
+
+				double error = Math.Abs(
+					expectedTime - actualTime);
+
+				maximumTimingError = Math.Max(
+					maximumTimingError, error);
+
+				totalTimingError += error;
+			}
+
+			double averageTimingError =
+				totalTimingError / notes.Length;
+
+			TestContext.Out.WriteLine(
+				$"Maximum timing error: {maximumTimingError * 1000:F6}ms");
+
+			TestContext.Out.WriteLine(
+				$"Average timing error: {averageTimingError * 1000:F6}ms");
+
+			Assert.That(
+				maximumTimingError,
+				Is.LessThanOrEqualTo(0.002),
+				"SongChart timing error exceeds 2ms.");
+
+			foreach (var note in chartNotes.Take(12))
+			{
+				int count = 0;
+
+				foreach (var individualNote in note.AllNotes)
+				{
+					count++;
+				}
+
+				TestContext.Out.WriteLine(
+					$"Tick={note.Tick} | " +
+					$"Time={note.Time:F6}s | " +
+					$"Length={note.TimeLength:F6}s | " +
+					$"Individual notes={count}");
+			}
 		}
 		
 		private static int FindArraySection(
