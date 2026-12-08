@@ -159,6 +159,38 @@ namespace YARG.Core.UnitTests.IO.GuitarHero
 						TestContext.Out.WriteLine(
 							$"First values: {string.Join(", ", values.Take(12))}");
 
+						if (section == $"{checksum}_fretbars")
+						{
+							var tempoMap = new GHTempoMap(values);
+
+							TestContext.Out.WriteLine(
+								$"Tempo map resolution: {tempoMap.Resolution}");
+
+							TestContext.Out.WriteLine(
+								$"Fretbar count: {tempoMap.FretbarCount}");
+
+							TestContext.Out.WriteLine(
+								$"Last fretbar: {values[values.Length - 1]}ms");
+
+							for (int i = 0; i < Math.Min(12, values.Length - 1); i++)
+							{
+								long tick = tempoMap.MillisecondsToTicks(values[i]);
+
+								double restoredTime =
+									tempoMap.TicksToMilliseconds(tick);
+
+								Assert.That(restoredTime,
+									Is.EqualTo(values[i]).Within(0.001));
+
+								TestContext.Out.WriteLine(
+									$"Beat={i} | " +
+									$"Time={values[i]}ms | " +
+									$"Tick={tick} | " +
+									$"BPM={tempoMap.GetBpm(i):F3} | " +
+									$"Tempo={tempoMap.GetTempoMicroseconds(i)}");
+							}
+						}
+						
 						// Decode Expert guitar notes
 						if (section == $"{checksum}_song_expert")
 						{
